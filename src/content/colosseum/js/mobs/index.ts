@@ -6,6 +6,7 @@ export {
   FremennikWarbandBerserker,
   FremennikWarbandSeer,
 } from "./FremennikWarband";
+export type { FremennikPosition, FremennikWarbandOptions } from "./FremennikWarband";
 export { JavelinColossus, JavelinColossusAnimations } from "./JavelinColossus";
 export { JaguarWarrior, JaguarWarriorAnimations } from "./JaguarWarrior";
 export { Minotaur, MinotaurAnimations } from "./Minotaur";

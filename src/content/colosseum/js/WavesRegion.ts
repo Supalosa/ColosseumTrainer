@@ -205,10 +205,11 @@ export class WavesRegion extends ColosseumRegion {
       manticore: Array.from({ length: 7 }, () => new WaveManticore(this, { x: 21, y: 24 }, mobOptions)),
       shockwave: Array.from({ length: 7 }, () => new WaveShockwaveColossus(this, { x: 29, y: 32 }, mobOptions)),
     };
+    // Assign formation separately from combat type so an extra member can use any slot.
     this.fremennikWarbandPool = {
-      berserker: new FremennikWarbandBerserker(this, { x: 23, y: 20 }, { cooldown: 3 }),
-      seer: new FremennikWarbandSeer(this, { x: 24, y: 21 }, { cooldown: 4 }),
-      archer: new FremennikWarbandArcher(this, { x: 22, y: 21 }, { cooldown: 5 }),
+      berserker: new FremennikWarbandBerserker(this, { x: 23, y: 20 }, { cooldown: 3, positionPriority: ["south"] }),
+      seer: new FremennikWarbandSeer(this, { x: 24, y: 21 }, { cooldown: 4, positionPriority: ["east", "south"] }),
+      archer: new FremennikWarbandArcher(this, { x: 22, y: 21 }, { cooldown: 5, positionPriority: ["west", "south"] }),
     };
     this.reinforcementMobPool = {
       jaguar: new WaveJaguarWarrior(this, { x: 25, y: 12 }, mobOptions),

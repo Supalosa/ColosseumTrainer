@@ -12,6 +12,7 @@ import {
   RangedWeapon,
   UnitBonuses,
 } from "osrs-sdk";
+import type { Region, UnitOptions } from "osrs-sdk";
 
 import { COLOSSEUM_ASSETS } from "../../../../assets";
 import { WavesRegion } from "../WavesRegion";
@@ -56,11 +57,56 @@ class FixedMaxMagicWeapon extends MagicWeapon {
   }
 }
 
+export type FremennikPosition = "west" | "east" | "south" | "north";
+
+export type FremennikWarbandOptions = UnitOptions & {
+  /** Formation belongs to the spawned member, independently of its combat type. */
+  positionPriority: readonly [FremennikPosition, ...FremennikPosition[]];
+};
+
 /** Shared two-tile smart pathing and fixed-cycle combat for the warband. */
 abstract class FremennikWarbander extends Mob {
   private movedThisTick = false;
+  private readonly positionPriority: readonly FremennikPosition[];
 
-  protected abstract get preferredTargetOffset(): Location;
+  constructor(region: Region, location: Location, options: FremennikWarbandOptions) {
+    super(region, location, options);
+    this.positionPriority = [...options.positionPriority];
+  }
+
+  private targetPosition(position: FremennikPosition): Location {
+    const target = this.aggro;
+    switch (position) {
+      case "west": return { x: target.location.x - 1, y: target.location.y };
+      case "east": return { x: target.location.x + target.size, y: target.location.y };
+      case "south": return { x: target.location.x, y: target.location.y - target.size };
+      case "north": return { x: target.location.x, y: target.location.y + 1 };
+    }
+  }
+
+  override clientTick(tickPercent: number, tickTimestamp = window.performance.now()) {
+    const target = this.aggro;
+    try {
+      super.clientTick(tickPercent, tickTimestamp);
+    } finally {
+      // Only detach facing during the client frame; pursuit and combat retain their target.
+      this.aggro = target;
+    }
+  }
+
+  protected override advanceVisualPath(
+    baseMovementSpeed: number,
+    movementSpeed = baseMovementSpeed,
+    tickTimestamp = window.performance.now(),
+  ) {
+    const origin = { ...this.perceivedLocation };
+    const step = super.advanceVisualPath(baseMovementSpeed, movementSpeed, tickTimestamp);
+    if (origin.x !== this.perceivedLocation.x || origin.y !== this.perceivedLocation.y) {
+      this.lastRotation = -Pathing.angle(origin.x, origin.y, this.perceivedLocation.x, this.perceivedLocation.y);
+      this.aggro = null;
+    }
+    return step;
+  }
 
   override get size() {
     return 1;
@@ -92,10 +138,7 @@ abstract class FremennikWarbander extends Mob {
 
   override canMove() {
     if (!this.aggro || this.isFrozen() || this.isStunned() || this.isDying()) return false;
-    const preferred = {
-      x: this.aggro.location.x + this.preferredTargetOffset.x,
-      y: this.aggro.location.y + this.preferredTargetOffset.y,
-    };
+    const preferred = this.targetPosition(this.positionPriority[0]);
     return this.location.x !== preferred.x || this.location.y !== preferred.y;
   }
 
@@ -117,14 +160,17 @@ abstract class FremennikWarbander extends Mob {
     }
 
     const origin = { ...this.location };
-    const preferred = {
-      x: this.aggro.location.x + this.preferredTargetOffset.x,
-      y: this.aggro.location.y + this.preferredTargetOffset.y,
-    };
-    let pathResult = Pathing.constructPaths(this.region, origin, [preferred]);
-    if (!pathResult.destination || pathResult.destination.x !== preferred.x || pathResult.destination.y !== preferred.y) {
-      pathResult = Pathing.constructPaths(this.region, origin, seekingTiles);
+    let pathResult: ReturnType<typeof Pathing.constructPaths> | null = null;
+    for (const position of this.positionPriority) {
+      const destination = this.targetPosition(position);
+      const candidate = Pathing.constructPaths(this.region, origin, [destination]);
+      if (candidate.destination?.x === destination.x && candidate.destination.y === destination.y) {
+        pathResult = candidate;
+        break;
+      }
     }
+    // Preserve the nearest reachable adjacent tile as the final fallback.
+    pathResult ??= Pathing.constructPaths(this.region, origin, seekingTiles);
     const { path } = pathResult;
     if (path.length === 0) return { dx: origin.x, dy: origin.y };
 
@@ -155,10 +201,6 @@ abstract class FremennikWarbander extends Mob {
 
 export class FremennikWarbandArcher extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandArcher.id;
-
-  protected override get preferredTargetOffset(): Location {
-    return { x: -1, y: 0 };
-  }
 
   override mobName() {
     return "Fremennik warband archer";
@@ -209,10 +251,6 @@ export class FremennikWarbandArcher extends FremennikWarbander {
 export class FremennikWarbandSeer extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandSeer.id;
 
-  protected override get preferredTargetOffset(): Location {
-    return { x: 1, y: 0 };
-  }
-
   override mobName() {
     return "Fremennik warband seer";
   }
@@ -261,10 +299,6 @@ export class FremennikWarbandSeer extends FremennikWarbander {
 
 export class FremennikWarbandBerserker extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandBerserker.id;
-
-  protected override get preferredTargetOffset(): Location {
-    return { x: 0, y: -1 };
-  }
 
   override mobName() {
     return "Fremennik warband berserker";

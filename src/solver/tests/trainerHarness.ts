@@ -4,6 +4,7 @@ import { DelayedAction, Manticore, Mob, Player, Random, Settings, Viewport, Worl
 
 import type { LosWaveImport } from "../../content/colosseum/js/LosWaveUrl";
 import { WavesRegion } from "../../content/colosseum/js/WavesRegion";
+import type { Point } from "../arena";
 import { WANDER } from "../engine";
 import type { Action, MobKind, Snapshot } from "../engine";
 
@@ -15,6 +16,19 @@ const TYPE_BY_KIND: Record<MobKind, number> = {
   minotaur: 5,
   shockwave: 6,
 };
+
+/** Tiles the trainer blocks that are floor, and walls behind them that it has no blocker for. */
+const OUTDATED_WALLS: Point[] = [
+  { x: 15, y: 12 },
+  { x: 14, y: 13 },
+  { x: 39, y: 13 },
+  { x: 14, y: 38 },
+  { x: 39, y: 38 },
+];
+const NEWLY_EXPOSED_WALLS: Point[] = [
+  { x: 15, y: 11 },
+  { x: 14, y: 12 },
+];
 
 /** Drives the real trainer region headlessly, exposing the same view as the solver's Simulation. */
 export class TrainerHarness {
@@ -37,6 +51,7 @@ export class TrainerHarness {
     this.region.world = this.world;
     this.world.addRegion(this.region);
     this.player = this.region.initialiseRegion().player;
+    this.useCurrentWalls();
     this.player.setLocation(player);
     this.player.destinationLocation = { ...player };
 
@@ -69,6 +84,17 @@ export class TrainerHarness {
         didAttack();
       };
     });
+  }
+
+  /** The trainer's walls are an older copy of los.colosim.com's, which the solver follows. */
+  private useCurrentWalls() {
+    const walls = this.region.entities.filter(({ location }) =>
+      OUTDATED_WALLS.some(({ x, y }) => x === location.x && y === location.y),
+    );
+    expect(walls).toHaveLength(OUTDATED_WALLS.length);
+    const Wall = walls[0].constructor as new (region: WavesRegion, location: Point) => (typeof walls)[number];
+    walls.forEach((wall) => this.region.removeEntity(wall));
+    NEWLY_EXPOSED_WALLS.forEach((location) => this.region.addEntity(new Wall(this.region, location)));
   }
 
   /** Play one tick, optionally loading the dice for the random steps of NPCs the player is under. */

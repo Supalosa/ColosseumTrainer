@@ -10,7 +10,8 @@ export type Point = { x: number; y: number };
 export const GRID = 64;
 export const gridIndex = (x: number, y: number) => y * GRID + x;
 
-// Copied from WavesRegion. tests/parity.test.ts fails if the two drift apart.
+// The walls of los.colosim.com, reduced to the tiles that border the floor. The trainer has an older
+// copy that blocks five more tiles; tests/trainerHarness.ts opens them before comparing the two.
 const PILLARS: Point[] = [
   { x: 18, y: 19 },
   { x: 33, y: 19 },
@@ -21,9 +22,9 @@ const EDGE_X_BY_Y: [number, number[]][] = [
   [8, [23, 24, 29, 30]],
   [9, [19, 20, 21, 22, 25, 26, 27, 28, 31, 32, 33, 34]],
   [10, [17, 18, 35, 36]],
-  [11, [16, 37, 38]],
-  [12, [15, 39]],
-  [13, [13, 14, 39, 40]],
+  [11, [15, 16, 37, 38]],
+  [12, [14, 39]],
+  [13, [13, 40]],
   [14, [12, 41]],
   [15, [12, 41]],
   [16, [11, 42]],
@@ -48,7 +49,7 @@ const EDGE_X_BY_Y: [number, number[]][] = [
   [35, [11, 42]],
   [36, [12, 41]],
   [37, [12, 41]],
-  [38, [13, 14, 39, 40]],
+  [38, [13, 40]],
   [39, [14, 39]],
   [40, [15, 16, 37, 38]],
   [41, [17, 18, 35, 36]],

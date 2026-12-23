@@ -83,15 +83,13 @@ export const blockedTileRanges: Coordinates[][] = [
     [0, 7],
     [27, 34],
   ], // 2
-  // Rows 3, 4 and 29 follow the trainer's map, which the solver uses. It blocks five more tiles
-  // than los.colosim.com does: (5,3), (4,4), (29,4), (4,29) and (29,29).
-  [
-    [0, 6],
-    [29, 34],
-  ], // 3
   [
     [0, 5],
     [29, 34],
+  ], // 3
+  [
+    [0, 4],
+    [30, 34],
   ], // 4
   [
     [0, 3],
@@ -183,8 +181,8 @@ export const blockedTileRanges: Coordinates[][] = [
   ],
 
   [
-    [0, 5],
-    [29, 34],
+    [0, 4],
+    [30, 34],
   ],
   [
     [0, 5],

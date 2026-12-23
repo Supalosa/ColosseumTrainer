@@ -84,6 +84,7 @@ function describe(t) {
     const into = f.mobs.findIndex((o, j) => j !== i && Math.max(o.x, m.x) < Math.min(o.x + size(solve.kinds[j]), m.x + size(solve.kinds[i])) && Math.max(o.y - size(solve.kinds[j]), m.y - size(solve.kinds[i])) < Math.min(o.y, m.y));
     if (into >= 0) say.push(`The ${name(i)} steps ${f.mobs[into].x === m.x && f.mobs[into].y === m.y ? "fully onto" : "into"} the ${name(into)}.`);
   });
+  if (solve.timers) f.mobs.forEach((m, i) => { if (solve.kinds[i] === "minotaur" && m.delay === 5) say.push(`The ${name(i)} attacks you, and is on cooldown until tick ${t + 5}.`); });
   if (f.hit >= 0) say.push(`You hit the ${name(f.hit)}.${solve.every ? ` Next hit is due on tick ${t + solve.every}.` : ""}`);
   if (t === solve.frames.length - 1) say.push("Done.");
   return say.join(" ");
@@ -157,7 +158,8 @@ function draw() {
   mobs.forEach((m, i) => {
     const s = size(solve.kinds[i]), px = Math.max(11, Math.min(17, u * 0.5));
     c.font = `700 ${px}px "Alegreya Sans",system-ui,sans-serif`; c.textAlign = "center";
-    const text = name(i), half = c.measureText(text).width / 2 + 5, cx = X(m.x + s / 2);
+    const left = (part < 0.5 ? b : f).mobs[i].delay;
+    const text = name(i) + (solve.timers && solve.kinds[i] === "minotaur" ? (left ? " · " + left : " · ready") : ""), half = c.measureText(text).width / 2 + 5, cx = X(m.x + s / 2);
     const below = i % 2 === 1, ty = below ? Y(m.y + 1) - px * 0.15 : Y(m.y + 1) - s * u + px * 0.75;
     c.fillStyle = COLOURS[solve.kinds[i]]; c.fillRect(cx - half, ty - px * 0.9, half * 2, px * 1.25);
     c.fillStyle = "#fff"; c.fillText(text, cx, ty + px * 0.05);

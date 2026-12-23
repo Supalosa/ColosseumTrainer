@@ -22,7 +22,7 @@ function frames(problem: Problem, solution: Solution) {
     return {
       hit,
       player: toLosPoint(player),
-      mobs: mobs.map((mob) => ({ ...toLosPoint(mob), los: mob.los })),
+      mobs: mobs.map((mob) => ({ ...toLosPoint(mob), los: mob.los, delay: mob.delay })),
       cleared: simulation.clearedTiles().map(toLosPoint),
       items: simulation.itemsLeft().map(toLosPoint),
     };
@@ -55,6 +55,7 @@ export function renderViewer(solves: { name: string; problem: Problem; solution:
   const data = solves.map(({ name, problem, solution }) => ({
     name,
     kinds: problem.mobs.map((mob) => mob.kind),
+    timers: !!problem.noHeal,
     every: problem.attackEvery ?? 0,
     frames: frames(problem, solution),
   }));

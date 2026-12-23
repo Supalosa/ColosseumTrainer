@@ -65,6 +65,7 @@ export class Engine {
   private readonly range: Uint8Array;
   private readonly speed: Uint8Array;
   private readonly isManticore: Uint8Array;
+  private readonly tracked: Uint8Array;
   private readonly los: Uint8Array[];
   private readonly playerLos: Uint8Array;
   private readonly flags = new Uint8Array(GRID * GRID);
@@ -72,9 +73,10 @@ export class Engine {
   constructor(
     readonly kinds: MobKind[],
     readonly playerRange = 1,
-    /** NPC attack timers never affect movement, so the search leaves them out of its states. */
-    private readonly trackAttacks = true,
+    /** NPC attack timers never affect movement, so the search leaves out those it does not need. */
+    private readonly tracksAttacks: (kind: MobKind) => boolean = () => true,
   ) {
+    this.tracked = Uint8Array.from(kinds, (kind) => (tracksAttacks(kind) ? 1 : 0));
     this.n = kinds.length;
     this.size = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].size);
     this.range = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].range);
@@ -92,8 +94,9 @@ export class Engine {
       }
       const delay = Math.max(0, Math.min(15, spec.delay ?? 0));
       // An uncharged manticore's delay is overwritten the moment it sees the player.
-      const charged = this.trackAttacks && spec.kind === "manticore" && !!spec.charged;
-      const usefulDelay = !this.trackAttacks || (spec.kind === "manticore" && !charged) ? 0 : delay;
+      const tracked = this.tracksAttacks(spec.kind);
+      const charged = tracked && spec.kind === "manticore" && !!spec.charged;
+      const usefulDelay = !tracked || (spec.kind === "manticore" && !charged) ? 0 : delay;
       return (
         this.arena.tile(spec) | (usefulDelay << DELAY_SHIFT) | (charged ? CHARGED : 0) | (spec.spawning ? SPAWNING : 0)
       );
@@ -117,6 +120,14 @@ export class Engine {
     const dy = y[anchor] - y[tile];
     const s = this.size[i];
     return dx >= 0 && dx < s && dy >= 0 && dy < s;
+  }
+
+  /** Number of tiles shared by the footprints of two NPCs. */
+  overlap(i: number, a: number, j: number, b: number): number {
+    const { x, y } = this.arena;
+    const width = Math.min(x[a] + this.size[i], x[b] + this.size[j]) - Math.max(x[a], x[b]);
+    const height = Math.min(y[a], y[b]) - Math.max(y[a] - this.size[i], y[b] - this.size[j]);
+    return Math.max(0, width) * Math.max(0, height);
   }
 
   /** The NPC the player stands under: NOT_COVERED, MULTIPLE, or its index. */
@@ -160,10 +171,6 @@ export class Engine {
     }
     flags[playerGrid] = 0;
 
-    if (!this.trackAttacks) {
-      for (let i = 0; i < n; i++) dst[i] &= ~SPAWNING;
-      return 0;
-    }
     let attacks = 0;
     for (let i = 0; i < n; i++) {
       const mob = dst[i];
@@ -171,6 +178,7 @@ export class Engine {
         dst[i] = mob & ~SPAWNING;
         continue;
       }
+      if (this.tracked[i] === 0) continue;
       if (((mob >> DELAY_SHIFT) & 15) !== 0 && (this.isManticore[i] === 0 || (mob & CHARGED) !== 0)) continue;
       if (!this.hasLos(i, mob & TILE_MASK, player)) continue;
       const reset = (mob & ~(15 << DELAY_SHIFT)) | (this.speed[i] << DELAY_SHIFT);

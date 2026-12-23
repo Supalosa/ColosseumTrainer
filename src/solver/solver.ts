@@ -1,5 +1,5 @@
 import type { Point } from "./arena";
-import { Engine, mobTile, MULTIPLE, NOT_COVERED, Simulation, TILE_MASK } from "./engine";
+import { Engine, MOB_STATS, mobDelay, mobTile, MULTIPLE, NOT_COVERED, Simulation, TILE_MASK } from "./engine";
 import type { Action, MobSpec, Snapshot } from "./engine";
 
 export type Criterion = "ticks" | "clicks";
@@ -11,6 +11,8 @@ export type Goal = {
   mobs?: ({ at?: Point[]; los?: boolean } | null)[];
   /** Groups of NPCs (by index) that must share the same tile. */
   stacked?: number[][];
+  /** Pairs of NPCs (by index) whose footprints must overlap by exactly this many tiles. */
+  overlap?: { mobs: [number, number]; tiles: number }[];
   /** At most this many NPCs may see the player. */
   maxLos?: number;
   /** The player has stopped and no NPC moves again without further input. */
@@ -47,6 +49,13 @@ export type Problem = {
    * this many ticks of the start, then again exactly this often until the end.
    */
   attackEvery?: number;
+  /**
+   * Once the player has hit anything but a minotaur, minotaurs may never heal:
+   * whenever one is off cooldown the player has to be where it can attack them.
+   * With `near`, being under it or at a corner counts as well, although it cannot
+   * attack there.
+   */
+  noHeal?: { near?: boolean };
   timeLimitMs?: number;
   maxNodes?: number;
 };
@@ -156,6 +165,9 @@ type Choice = { move: number; items: number; hold: number; phase: number; consum
 
 const MAX_ITEMS = 8;
 const MAX_WEAPON_SPEED = 7;
+const DEFAULT_WEAPON_SPEED = 5;
+/** Phase bit: an NPC that a minotaur could heal has been hit. */
+const WOUNDED = 16;
 const INVALID = -1;
 
 /**
@@ -173,7 +185,8 @@ const INVALID = -1;
  *
  * With `attackEvery` a node also holds the attack phase: 1..speed is the number of
  * ticks until the next attack is due, and speed+1..2*speed the same for the first
- * attack, which may also come early. Zero means attacks are not constrained.
+ * attack, which may also come early. With only `noHeal` it is the weapon cooldown
+ * instead, until the first hit that matters sets WOUNDED.
  */
 class Search {
   readonly engine: Engine;
@@ -222,7 +235,7 @@ class Search {
     this.engine = new Engine(
       problem.mobs.map((mob) => mob.kind),
       problem.playerRange ?? 1,
-      false,
+      (kind) => kind === "minotaur" && !!problem.noHeal,
     );
     this.weaponSpeed = problem.attackEvery ?? 0;
     if (this.weaponSpeed > MAX_WEAPON_SPEED)
@@ -299,13 +312,24 @@ class Search {
   private get firstPhase() {
     return this.weaponSpeed * 2;
   }
-  /** Attack phase after a tick with or without an attack click in range, or INVALID if an attack is missed. */
-  private nextPhase(phase: number, inRange: boolean): number {
+  private get tracksPhase() {
+    return this.weaponSpeed > 0 || !!this.problem.noHeal;
+  }
+  /** Phase after a tick spent attacking NPC `target` in range (-1 for none), or INVALID if an attack is missed. */
+  private nextPhase(phase: number, target: number): number {
+    if (!this.tracksPhase) return 0;
     const speed = this.weaponSpeed;
-    if (phase === 0) return 0;
-    const ready = phase === 1 || phase > speed;
-    if (ready && inRange) return speed;
-    return phase === 1 || phase === speed + 1 ? INVALID : phase - 1;
+    const wounded = phase & WOUNDED;
+    const left = phase & 15;
+    if (speed === 0 && wounded) return WOUNDED;
+    const ready = left <= 1 || (speed > 0 && left > speed);
+    if (ready && target >= 0) {
+      const wounds = !!this.problem.noHeal && this.engine.kinds[target] !== "minotaur";
+      if (speed === 0) return wounds ? WOUNDED : DEFAULT_WEAPON_SPEED;
+      return speed | (wounds ? WOUNDED : wounded);
+    }
+    if (speed === 0) return Math.max(0, left - 1);
+    return left === 1 || left === speed + 1 ? INVALID : (left - 1) | wounded;
   }
   /** Intent bit for a player who picked up an item and stopped, red-x still held. */
   private get idleIntent() {
@@ -381,6 +405,26 @@ class Search {
     this.nextMobs.data[node] = this.mobStates.intern(this.scratch);
   }
 
+  /** Whether a minotaur gets to heal on the tick taken out of an expanded node. */
+  private heals(node: number): boolean {
+    const { noHeal } = this.problem;
+    if (!noHeal || !(this.phaseOf(node) & WOUNDED)) return false;
+    const { arena, kinds, n } = this.engine;
+    const { x, y } = arena;
+    const tile = this.tileOf(node);
+    for (let i = 0; i < n; i++) {
+      if (kinds[i] !== "minotaur") continue;
+      const mob = this.mobStates.rows.data[this.nextMobs.data[node] * n + i];
+      if (mobDelay(mob) !== 0) continue; // On cooldown, or it has just attacked.
+      if (!noHeal.near) return true;
+      const dx = x[tile] - x[mobTile(mob)];
+      const dy = y[mobTile(mob)] - y[tile];
+      const { size } = MOB_STATS.minotaur;
+      if (dx < -1 || dx > size || dy < -1 || dy > size) return true;
+    }
+    return false;
+  }
+
   /** Lower bound on ticks for every NPC to reach its goal tile, given one tile per tick. */
   private boundOf(mobState: number): number {
     const { data } = this.mobStateBound;
@@ -398,6 +442,13 @@ class Search {
           least = Math.max(least, Math.ceil(Math.max(Math.abs(x[a] - x[b]), Math.abs(y[a] - y[b])) / 2));
         }
       }
+    }
+    for (const { mobs } of this.problem.goal.overlap ?? []) {
+      const { arena, kinds } = this.engine;
+      const [a, b] = mobs.map((i) => mobTile(this.mobStates.rows.data[mobState * this.engine.n + i]));
+      const touching = Math.max(...mobs.map((i) => MOB_STATS[kinds[i]].size)) - 1;
+      const apart = Math.max(Math.abs(arena.x[a] - arena.x[b]), Math.abs(arena.y[a] - arena.y[b]));
+      least = Math.max(least, Math.ceil((apart - touching) / 2));
     }
     this.mobStateBound.reserve(mobState + 1);
     this.mobStateBound.data[mobState] = least + 1;
@@ -534,18 +585,18 @@ class Search {
     const left = this.itemsOf(node);
     const hold = this.holdOf(node);
     const held = hold === 0 ? -1 : (hold - 1) % n;
-    const idlePhase = this.nextPhase(this.phaseOf(node), false);
+    const idlePhase = this.nextPhase(this.phaseOf(node), -1);
     this.choiceCount = 0;
     if (cover === MULTIPLE) return 0; // Only one NPC can be held; the others wander.
     if (cover === NOT_COVERED || this.itemsAnywhere) {
       // Walking off cancels the red-x, but an item click can still bring it back.
       const kept = left && held >= 0 ? held + 1 : 0;
       for (let k = 0; k < arena.moves[tile].length; k++) this.addChoice(k, left, kept, idlePhase);
-      if (this.itemsAnywhere && !this.weaponSpeed) return this.choiceCount;
+      if (this.itemsAnywhere && !this.tracksPhase) return this.choiceCount;
     }
     // Without items left, attacking off an NPC is just another way to move.
     if (cover !== NOT_COVERED) this.addAttack(node, cover);
-    else if (left || this.weaponSpeed) for (let i = 0; i < n; i++) this.addAttack(node, i);
+    else if (left || this.tracksPhase) for (let i = 0; i < n; i++) this.addAttack(node, i);
 
     if (cover !== NOT_COVERED && cover !== held) return this.choiceCount;
     const stay = arena.moveOf[tile * arena.count + tile];
@@ -574,11 +625,10 @@ class Search {
 
   /** Attack phase after spending a tick attacking an NPC, which moves the player along `move`. */
   private attackPhase(node: number, mob: number, move: number): number {
-    const phase = this.phaseOf(node);
-    if (phase === 0) return 0;
+    if (!this.tracksPhase) return 0;
     const state = this.mobStates.rows.data[this.nextMobs.data[node] * this.engine.n + mob];
     const { to } = this.engine.arena.moves[this.tileOf(node)][move];
-    return this.nextPhase(phase, this.engine.canHit(mob, state, to));
+    return this.nextPhase(this.phaseOf(node), this.engine.canHit(mob, state, to) ? mob : -1);
   }
 
   private addChoice(move: number, items: number, hold: number, phase: number) {
@@ -619,6 +669,10 @@ class Search {
       const at = (i: number) => mobTile(this.mobStates.rows.data[mobState * engine.n + i]);
       if (group.some((i) => at(i) !== at(group[0]))) return false;
     }
+    for (const { mobs, tiles } of goal.overlap ?? []) {
+      const [a, b] = mobs.map((i) => mobTile(this.mobStates.rows.data[mobState * engine.n + i]));
+      if (engine.overlap(mobs[0], a, mobs[1], b) !== tiles) return false;
+    }
     if (goal.maxLos !== undefined && visible > goal.maxLos) return false;
     if (goal.settled) {
       // NPC movement depends only on positions, so one motionless tick means
@@ -642,7 +696,7 @@ class Search {
       for (;;) {
         this.expand(node);
         const cover = this.cover.data[node];
-        if (cover !== NOT_COVERED && cover !== i) break;
+        if ((cover !== NOT_COVERED && cover !== i) || this.heals(node)) break;
         const mobs = this.mobStates.rows.data;
         const before = this.mobStateOf(node) * n;
         const after = this.nextMobs.data[node] * n;
@@ -652,7 +706,7 @@ class Search {
         const move = this.chase(node, i);
         const phase = this.attackPhase(node, i, move);
         if (phase === INVALID) break;
-        if (phase === this.weaponSpeed) return true;
+        if ((phase & 15) === this.weaponSpeed) return true;
         node = this.successor(node, move, this.itemsOf(node), 0, phase);
       }
     }
@@ -679,7 +733,7 @@ class Search {
       for (const node of layers[t]) {
         this.expand(node);
         if (this.boundOf(this.nextMobs.data[node]) > remaining) continue;
-        if (this.driftsApart(node)) continue;
+        if (this.driftsApart(node) || this.heals(node)) continue;
         const options = moves[this.tileOf(node)];
         for (let c = this.choose(node) - 1; c >= 0; c--) {
           const move = this.choiceMove[c];
@@ -779,7 +833,7 @@ class Search {
         if ((++this.expansions & 0x3ff) === 0 && Date.now() > this.deadline) throw new LimitReached();
         this.expand(from.node);
         if (this.boundOf(this.nextMobs.data[from.node]) > remaining) continue;
-        if (this.driftsApart(from.node)) continue;
+        if (this.driftsApart(from.node) || this.heals(from.node)) continue;
         const tile = this.tileOf(from.node);
 
         for (const choice of this.choices(from.node)) {
@@ -878,7 +932,7 @@ class Search {
       add(arena.count + n + consumed);
       return;
     }
-    const idle = phase === this.nextPhase(this.phaseOf(node), false);
+    const idle = phase === this.nextPhase(this.phaseOf(node), -1);
     if (idle && cover === NOT_COVERED && hold === (items ? held + 1 : 0)) out.set(this.masksFrom(tile)[move]);
     for (let i = 0; i < n; i++) {
       if (cover !== NOT_COVERED && cover !== i) continue;
@@ -1049,8 +1103,25 @@ export function losesNoTicks({ steps }: Solution, speed: number): boolean {
   return true;
 }
 
+/** Ticks on which a minotaur was ready but could not attack the player, once another NPC had been hit. */
+export function healTicks(problem: Problem, { steps }: Solution): number[] {
+  const isMinotaur = problem.mobs.map((mob) => mob.kind === "minotaur");
+  const wounded = steps.findIndex((step) => step.hit >= 0 && !isMinotaur[step.hit]);
+  if (wounded < 0) return [];
+  return steps
+    .map((_, t) => t + 1)
+    .filter((tick) => tick > wounded + 1 && steps[tick - 1].mobs.some((mob, i) => isMinotaur[i] && mob.delay === 0));
+}
+
 export function solve(problem: Problem): SolveResult {
   const startedAt = Date.now();
+  if (problem.noHeal && !problem.goal.keepsAttacking) {
+    // Healing takes extra state to track. If the best solution without the rule obeys it anyway, that is the answer.
+    const relaxed = solve({ ...problem, noHeal: undefined, timeLimitMs: (problem.timeLimitMs ?? 30_000) / 2 });
+    if (relaxed.status === "infeasible") return relaxed;
+    const { status, solution } = relaxed;
+    if (status === "optimal" && solution && healTicks(problem, solution).length === 0) return relaxed;
+  }
   const order = [...(problem.minimise ?? []), ...DEFAULT_ORDER].filter((c, i, all) => all.indexOf(c) === i);
   const search = new Search(problem, order, startedAt);
   let items = problem.items ?? [];
@@ -1071,6 +1142,9 @@ export function solve(problem: Problem): SolveResult {
       }
       if (problem.attackEvery && !losesNoTicks(solution, problem.attackEvery)) {
         throw new Error("Solver invariant broken: missed an attack");
+      }
+      if (problem.noHeal && !problem.noHeal.near && healTicks(problem, solution).length) {
+        throw new Error("Solver invariant broken: a minotaur healed");
       }
     }
     const { nodeCount: nodes, mobStateCount: mobStates, expansions } = search;

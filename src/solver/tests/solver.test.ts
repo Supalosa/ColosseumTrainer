@@ -2,8 +2,8 @@ import { getArena } from "../arena";
 import { MOB_STATS, Simulation } from "../engine";
 import type { Action, MobKind, MobSpec } from "../engine";
 import { fromLosPoint, positionUrl, problemFromUrls } from "../losUrl";
-import { losesNoTicks, replay, solve } from "../solver";
-import type { Criterion } from "../solver";
+import { healTicks, losesNoTicks, replay, solve } from "../solver";
+import type { Criterion, Problem } from "../solver";
 import { mulberry32 } from "./random";
 import { TrainerHarness } from "./trainerHarness";
 
@@ -121,14 +121,16 @@ test("never does worse than random play that reached the same position", () => {
       // The position before the illegal action is still a valid target.
     }
     if (actions.length === 0) continue;
-    const problem = { mobs, player, items, goal: {}, maxTicks: actions.length };
+    const problem: Problem = { mobs, player, items, goal: {}, maxTicks: actions.length };
     const played = replay(problem, actions);
     const end = played.steps[played.steps.length - 1];
     problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
+    if (healTicks(problem, played).length === 0) problem.noHeal = {};
     for (const criterion of ["ticks", "clicks"] as Criterion[]) {
       const { status, solution } = solve({ ...problem, minimise: [criterion] });
       expect({ seed, status }).toEqual({ seed, status: "optimal" });
       expect({ seed, ok: solution[criterion] <= played[criterion] }).toEqual({ seed, ok: true });
+      if (problem.noHeal) expect({ seed, heals: healTicks(problem, solution) }).toEqual({ seed, heals: [] });
       if (solution.steps.some((step) => step.action && step.action.type !== "walk")) red++;
     }
     compared++;
@@ -176,7 +178,7 @@ test("with zero tick loss, never does worse than random play that kept attacking
     }
     const attackEvery = 2 + next(4);
     const items = seed % 2 ? [near[next(near.length)]] : [];
-    const problem = { mobs, player, items, attackEvery, goal: {}, maxTicks: 0 };
+    const problem: Problem = { mobs, player, items, attackEvery, goal: {}, maxTicks: 0 };
     const simulation = new Simulation(mobs, player, 1, items, attackEvery);
     const actions: Action[] = [];
     const length = 3 + next(5);
@@ -201,10 +203,12 @@ test("with zero tick loss, never does worse than random play that kept attacking
     const end = played.steps[played.steps.length - 1];
     problem.maxTicks = actions.length;
     problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
+    if (healTicks(problem, played).length === 0) problem.noHeal = {};
     for (const criterion of ["ticks", "clicks"] as Criterion[]) {
       const { status, solution } = solve({ ...problem, minimise: [criterion] });
       expect({ seed, status }).toEqual({ seed, status: "optimal" });
       expect({ seed, ok: solution[criterion] <= played[criterion] }).toEqual({ seed, ok: true });
+      if (problem.noHeal) expect({ seed, heals: healTicks(problem, solution) }).toEqual({ seed, heals: [] });
       expect({ seed, ok: losesNoTicks(solution, attackEvery) }).toEqual({ seed, ok: true });
       if (solution.steps.filter((step) => step.hit >= 0).length > 1) repeated++;
     }
@@ -229,4 +233,41 @@ test("stacks without losing a tick, and the trainer agrees", () => {
   expect(after.hit).toBe(0);
   const last = solution.steps[10];
   expect(after.mobs.map(({ x, y }) => ({ x, y }))).toEqual(last.mobs.map(({ x, y }) => ({ x, y })));
+});
+
+test("overlaps a minotaur and a javelin by three tiles without it ever healing", () => {
+  const { mobs, player } = problemFromUrls(MINOTAUR_START);
+  const goal = {
+    overlap: [{ mobs: [0, 1] as [number, number], tiles: 3 }],
+    mobs: [null, { los: true }],
+    settled: true,
+  };
+  const problem: Problem = { mobs, player, goal, noHeal: {}, maxClicks: 5, maxTicks: 12 };
+  const { status, solution } = solve(problem);
+  expect(status).toBe("optimal");
+  expect(solution).toMatchObject({ ticks: 12, clicks: 5 });
+
+  const steady = solve({
+    ...problem,
+    maxClicks: undefined,
+    attackEvery: 5,
+    goal: { ...goal, keepsAttacking: true },
+  });
+  expect(steady).toMatchObject({ status: "optimal", solution: { ticks: 10, clicks: 8 } });
+
+  for (const { steps } of [solution, steady.solution]) {
+    const trainer = new TrainerHarness(mobs, player, false);
+    let wounded = false;
+    for (const { action, ...expected } of steps) {
+      const actual = trainer.step(action);
+      expect(actual).toEqual(expected);
+      // Off cooldown at the end of a tick means it was ready but could not attack.
+      if (wounded) expect(actual.mobs[1].delay).toBeGreaterThan(0);
+      if (actual.hit === 0) wounded = true;
+    }
+    // The steady one only ever hits the minotaur, so there is nothing to heal.
+    expect(wounded).toBe(steps === solution.steps);
+    // The trainer agrees that waiting there keeps the minotaur attacking.
+    for (let tick = 0; tick < 6; tick++) expect(trainer.step(null).mobs[1].delay).toBeGreaterThan(0);
+  }
 });

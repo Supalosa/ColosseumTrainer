@@ -34,6 +34,10 @@ NPC are part of the NPC state; they are what makes stacking possible.
   the start and exactly every 5 ticks after that, with the next attack still landing on
   time after the end. It assumes your weapon is ready at the start. Range is melee
   unless `--range` is given.
+- `--no-heal` only accepts solves where, once you have hit anything but a minotaur,
+  every minotaur that is off cooldown can attack you, so it never gets to heal. The
+  trainer does not implement the heal itself; it does agree on when the minotaur attacks.
+- `--overlap 1,2,3` asks for NPCs 1 and 2 of the link to share exactly 3 tiles.
 - Attacks launched at the player are shown in the output but never optimised.
 
 The ground item rule (clicking an item holds the last red-x'd NPC, even if the

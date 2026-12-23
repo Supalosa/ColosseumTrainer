@@ -17,6 +17,8 @@ const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --items x,y;x,y              ground items available for red-x (link coordinates)
   --free-items N               let the solver place N ground items
   --settled                    end state must hold without further input
+  --overlap A,B,N              NPCs number A and B end up sharing exactly N tiles
+  --no-heal                    after you hit another NPC, minotaurs off cooldown must always be able to attack you
   --no-tick-loss N             attack an NPC every N ticks (first within N), e.g. 5
   --range N                    weapon range for attack-clicks (default 1)
   --html FILE                  also write an animated replay of the solve
@@ -31,7 +33,7 @@ function stackGroups(mobs: MobSpec[]): number[][] {
 function main(argv: string[]) {
   const urls: string[] = [];
   const options: Record<string, string> = {};
-  const switches = ["any-player", "settled", "stack", "direct"];
+  const switches = ["any-player", "settled", "stack", "direct", "no-heal"];
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith("--")) urls.push(argv[i]);
     else if (switches.includes(argv[i].slice(2))) options[argv[i].slice(2)] = "true";
@@ -54,6 +56,11 @@ function main(argv: string[]) {
   problem.minimise = options.min?.split(",") as Criterion[] | undefined;
   problem.maxTicks = number("max-ticks");
   problem.maxClicks = number("max-clicks");
+  if (options.overlap) {
+    const [a, b, tiles] = options.overlap.split(",").map(Number);
+    problem.goal.overlap = [{ mobs: [a - 1, b - 1], tiles }];
+  }
+  if (options["no-heal"]) problem.noHeal = {};
   problem.attackEvery = number("no-tick-loss");
   problem.goal.keepsAttacking = problem.attackEvery !== undefined;
   problem.playerRange = number("range");

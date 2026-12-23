@@ -51,3 +51,5 @@ player has walked since) is not in osrs-sdk, so it is the one rule not tested ag
 `tests/parity.test.ts` plays random inputs through the real `WavesRegion` and the
 engine side by side. `tests/solver.test.ts` checks that the solver never does
 worse than random play. Both need the beta SDK, like the rest of the suite.
+
+There is a browser front end in [`solver-ui`](../../solver-ui).

@@ -814,7 +814,7 @@ class Search {
    * node's minimum is never stored: re-clicking now costs the same.
    */
   private label(horizon: number, firstGoal: number, maxClicks: number, live: number[][] | null): Finish | null {
-    const { arena, n } = this.engine;
+    const { arena } = this.engine;
     const { words } = this;
     const start = new Uint32Array(words);
     start[this.rootTile >> 5] |= 1 << (this.rootTile & 31);
@@ -1043,7 +1043,7 @@ class Search {
 
   /** Prefer clicking a nearby tile, and a tile over an NPC. */
   private pickIntent(intents: Uint32Array, label: Label): number {
-    const { arena, n } = this.engine;
+    const { arena } = this.engine;
     const tile = this.tileOf(label.node);
     let best = -1;
     let bestRank = Infinity;

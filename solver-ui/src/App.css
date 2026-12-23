@@ -1,0 +1,286 @@
+@import 'microtip';
+
+/* workaround for https://github.com/ghosh/microtip/issues/12#issuecomment-1062226599 */
+[aria-label][role~="tooltip"]:not(:hover):focus::before,
+[aria-label][role~="tooltip"]:not(:hover):focus::after {
+  opacity: 0;
+}
+
+#map {
+  border: 1px solid black;
+  display: inline-block;
+}
+
+#tape {
+  display: inline-block;
+  vertical-align: top;
+}
+
+.south {
+  -webkit-transform: rotate(180deg);
+  -moz-transform: rotate(180deg);
+  -ms-transform: rotate(180deg);
+  -o-transform: rotate(180deg);
+  transform: rotate(180deg);
+}
+
+html {
+  /* Tooltips near the edge must not widen the page. */
+  overflow-x: clip;
+  color-scheme: light;
+}
+
+body {
+  overflow-x: clip;
+  max-width: 860px;
+  margin: 0;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  background: #fff;
+  color: #111;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* Dragging NPCs by touch must not scroll the page. */
+  touch-action: none;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  max-width: 100%;
+}
+
+button[aria-pressed="true"] {
+  background: #111;
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 3px solid #0a5cff;
+  outline-offset: 1px;
+}
+
+.frame {
+  margin-bottom: 13px;
+  width: 100%;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.units-frame {
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.controls-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.controls-row {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  align-items: center;
+  height: 64px;
+}
+
+.controls-row button {
+  padding: 1px 6px;
+  margin-bottom: 0;
+}
+
+.controls-placeholder {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.units-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.units-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mm3-row {
+  margin-top: 10px;
+}
+
+.footer {
+  margin-bottom: 10px;
+  text-align: center;
+  font-size: 0.8em;
+}
+
+.UnitButton .overlay {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.solver {
+  margin-bottom: 13px;
+  padding: 10px 12px;
+  border: 2px solid #111;
+  background: #f6f1e4;
+}
+
+.solver-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.solver-row + .solver-row,
+.ticks {
+  margin-top: 10px;
+}
+
+.solver label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.solver button,
+.solver select,
+.solver input:not([type="checkbox"]) {
+  min-height: 32px;
+}
+
+.solve {
+  min-width: 96px;
+  border: 0;
+  background: #b3201a;
+  color: #fff;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.answer {
+  min-height: 32px;
+}
+
+.answer strong {
+  font-size: 18px;
+}
+
+.problem {
+  color: #a11;
+  font-weight: bold;
+}
+
+.ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tick {
+  position: relative;
+  width: 34px;
+  padding: 0;
+  border: 1px solid #777;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+}
+
+.tick.walk {
+  background: #ffe600;
+}
+
+.tick.attack {
+  background: #ff9c94;
+}
+
+.tick.take {
+  background: #ffbe3d;
+}
+
+.tick[aria-current="true"] {
+  outline: 3px solid #111;
+}
+
+.tick i {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c00;
+}
+
+.load input {
+  flex: 1 1 220px;
+}
+
+.notice {
+  position: fixed;
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
+}
+
+.notice span {
+  padding: 8px 14px;
+  background: #111;
+  color: #fff;
+}
+
+@media (pointer: coarse) {
+  .solver button,
+  .solver select,
+  .solver input:not([type="checkbox"]) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .tick {
+    width: 42px;
+  }
+}
+
+/* On a phone, keep the board and the answer together at the top. */
+@media (max-width: 640px) {
+  #root {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .result {
+    order: -3;
+  }
+
+  .play-frame {
+    order: -2;
+  }
+
+  canvas {
+    order: -1;
+    margin-bottom: 13px;
+  }
+}

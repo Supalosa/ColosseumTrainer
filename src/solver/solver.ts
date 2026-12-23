@@ -2,7 +2,7 @@ import type { Point } from "./arena";
 import { Engine, mobTile, MULTIPLE, NOT_COVERED, Simulation, TILE_MASK } from "./engine";
 import type { Action, MobSpec, Snapshot } from "./engine";
 
-export type Criterion = "ticks" | "clicks" | "attacks";
+export type Criterion = "ticks" | "clicks";
 
 export type Goal = {
   /** Acceptable player tiles. */
@@ -35,8 +35,6 @@ export type Problem = {
   minimise?: Criterion[];
   maxTicks?: number;
   maxClicks?: number;
-  /** Cap on attacks launched at the player (a manticore volley counts once). */
-  maxAttacks?: number;
   /** Player weapon range, which decides where an attack-click stops running. */
   playerRange?: number;
   timeLimitMs?: number;
@@ -46,7 +44,6 @@ export type Problem = {
 export type Solution = {
   ticks: number;
   clicks: number;
-  attacks: number;
   items: Point[];
   steps: (Snapshot & { action: Action })[];
 };
@@ -62,7 +59,7 @@ export type SolveResult = {
   stats: { ms: number; nodes: number; mobStates: number; expansions: number };
 };
 
-const DEFAULT_ORDER: Criterion[] = ["ticks", "clicks", "attacks"];
+const DEFAULT_ORDER: Criterion[] = ["ticks", "clicks"];
 const UNKNOWN = -2;
 
 class LimitReached extends Error {
@@ -134,7 +131,6 @@ class InternTable {
 
 type Label = {
   node: number;
-  attacks: number;
   /** Fewest clicks that reach this node, and every intent the player may hold at that cost. */
   clicks: number;
   intents: Uint32Array;
@@ -145,7 +141,7 @@ type Label = {
  * `consumed` is the item picked up on this tick, or -1.
  */
 type Edge = Choice & { label: Label };
-type Finish = Edge & { intents: Uint32Array; ticks: number; clicks: number; attacks: number };
+type Finish = Edge & { intents: Uint32Array; ticks: number; clicks: number };
 type Choice = { move: number; items: number; hold: number; consumed: number };
 
 const MAX_ITEMS = 8;
@@ -159,8 +155,8 @@ const MAX_ITEMS = 8;
  * on a solution and works out the fewest clicks, tracking the player's possible
  * intents (destination tile, NPC being attacked, or item) as a bitset.
  *
- * The hold is 0 for none, 1+i while NPC i is the last one red-x'd, or 1+n+i once
- * the player has also stopped on a picked up item. It is dropped as soon as it
+ * The hold is 0 for none, 1+i while NPC i is the last one red-x'd, or 1+n+i when
+ * the player is also resting on a picked up item, which keeps the red-x active. It is dropped as soon as it
  * can no longer matter.
  */
 class Search {
@@ -170,12 +166,9 @@ class Search {
   private readonly nodes = new InternTable(2);
   // Per node, filled on first expansion.
   private readonly nextMobs = new Column();
-  private readonly attacksFired = new Column();
   private readonly cover = new Column();
   // Per node, per reach() call.
   private readonly stamp = new Column();
-  private readonly layer = new Column();
-  private readonly leastAttacks = new Column();
   private readonly live = new Column();
   private epoch = 0;
 
@@ -211,6 +204,7 @@ class Search {
     this.engine = new Engine(
       problem.mobs.map((mob) => mob.kind),
       problem.playerRange ?? 1,
+      false,
     );
     const { arena, n } = this.engine;
     this.mobStates = new InternTable(Math.max(1, n));
@@ -295,16 +289,16 @@ class Search {
   }
 
   /** Best solution within the caps, or null if there is none within maxTicks. */
-  run(maxTicks: number, maxClicks: number, maxAttacks: number): Finish | null {
+  run(maxTicks: number, maxClicks: number): Finish | null {
     const bound = this.startBound;
     for (let horizon = bound; horizon <= maxTicks; horizon++) {
-      const layers = this.reach(horizon, maxAttacks);
+      const layers = this.reach(horizon);
       if (!layers) continue;
-      const finish = this.label(horizon, horizon, maxClicks, maxAttacks, layers);
+      const finish = this.label(horizon, horizon, maxClicks, layers);
       if (finish) return finish;
       // Quickest route breaks the click cap (or cannot stop in time): time can
       // now be worth spending, so clicks must be tracked on every node.
-      return this.label(maxTicks, horizon, maxClicks, maxAttacks, null);
+      return this.label(maxTicks, horizon, maxClicks, null);
     }
     return null;
   }
@@ -324,10 +318,9 @@ class Search {
     const node = this.nodes.intern(this.key);
     if (node === before) {
       if (node >= this.maxNodes) throw new LimitReached();
-      for (const column of [this.nextMobs, this.attacksFired, this.cover, this.stamp, this.layer]) {
+      for (const column of [this.nextMobs, this.cover, this.stamp]) {
         column.reserve(node + 1);
       }
-      this.leastAttacks.reserve(node + 1);
       this.live.reserve(node + 1);
       this.nextMobs.data[node] = UNKNOWN;
     }
@@ -343,7 +336,7 @@ class Search {
     const tile = this.tileOf(node);
     const mobs = this.mobStates.rows.data;
     this.cover.data[node] = engine.coveredBy(mobs, base, tile);
-    this.attacksFired.data[node] = engine.stepMobs(mobs, base, tile, this.scratch);
+    engine.stepMobs(mobs, base, tile, this.scratch);
     this.nextMobs.data[node] = this.mobStates.intern(this.scratch);
   }
 
@@ -495,17 +488,19 @@ class Search {
     const cover = this.cover.data[node];
     const left = this.itemsOf(node);
     const hold = this.holdOf(node);
+    const held = hold === 0 ? -1 : (hold - 1) % n;
     this.choiceCount = 0;
     if (cover === MULTIPLE) return 0; // Only one NPC can be held; the others wander.
     if (cover === NOT_COVERED || this.itemsAnywhere) {
-      for (let k = 0; k < arena.moves[tile].length; k++) this.addChoice(k, left, 0);
+      // Walking off cancels the red-x, but an item click can still bring it back.
+      const kept = left && held >= 0 ? held + 1 : 0;
+      for (let k = 0; k < arena.moves[tile].length; k++) this.addChoice(k, left, kept);
       if (this.itemsAnywhere) return this.choiceCount;
     }
     // Without items left, attacking off an NPC is just another way to move.
     if (cover !== NOT_COVERED) this.addChoice(this.chase(node, cover), left, left ? cover + 1 : 0);
     else if (left) for (let i = 0; i < n; i++) this.addChoice(this.chase(node, i), left, i + 1);
 
-    const held = hold === 0 ? -1 : (hold - 1) % n;
     if (cover !== NOT_COVERED && cover !== held) return this.choiceCount;
     const stay = arena.moveOf[tile * arena.count + tile];
     for (let j = 0; j < this.items.length; j++) {
@@ -579,20 +574,22 @@ class Search {
    * Breadth-first sweep for solutions taking exactly `horizon` ticks, ignoring
    * clicks. Returns the nodes on such solutions, by tick, or null. `within`
    * restricts each tick to states known to lie on a relaxed solution.
+   *
+   * States already seen on an earlier tick are skipped, which is only sound while
+   * no shorter horizon has a solution; pass `revisit` to keep slower routes too.
    */
-  private reach(horizon: number, maxAttacks: number, within?: Set<number>[]): number[][] | null {
-    const epoch = ++this.epoch;
+  private reach(horizon: number, within?: Set<number>[], revisit = false): number[][] | null {
+    let epoch = ++this.epoch;
     const { moves } = this.engine.arena;
     const layers: number[][] = [[this.root]];
     this.stamp.data[this.root] = epoch;
-    this.leastAttacks.data[this.root] = 0;
     for (let t = 0; t < horizon; t++) {
       const next: number[] = [];
       const remaining = horizon - t - 1;
+      if (revisit) epoch = ++this.epoch;
       for (const node of layers[t]) {
         this.expand(node);
-        const attacks = this.leastAttacks.data[node] + this.attacksFired.data[node];
-        if (attacks > maxAttacks || this.boundOf(this.nextMobs.data[node]) > remaining) continue;
+        if (this.boundOf(this.nextMobs.data[node]) > remaining) continue;
         if (this.driftsApart(node)) continue;
         const options = moves[this.tileOf(node)];
         for (let c = this.choose(node) - 1; c >= 0; c--) {
@@ -600,13 +597,8 @@ class Search {
           if (this.playerBound[options[move].to] > remaining) continue;
           const to = this.successor(node, move, this.choiceItems[c], this.choiceHold[c]);
           if (within && !within[t + 1].has(this.positionKey(to))) continue;
-          const seen = this.stamp.data[to] === epoch;
-          if (seen && this.leastAttacks.data[to] <= attacks) continue;
-          if (!seen && this.directBound(to) > remaining) continue;
-          this.leastAttacks.data[to] = attacks;
-          if (seen && this.layer.data[to] === t + 1) continue;
+          if (this.stamp.data[to] === epoch || this.directBound(to) > remaining) continue;
           this.stamp.data[to] = epoch;
-          this.layer.data[to] = t + 1;
           next.push(to);
         }
       }
@@ -679,18 +671,12 @@ class Search {
    * Forward pass that tracks clicks. An intent that costs one click more than the
    * node's minimum is never stored: re-clicking now costs the same.
    */
-  private label(
-    horizon: number,
-    firstGoal: number,
-    maxClicks: number,
-    maxAttacks: number,
-    live: number[][] | null,
-  ): Finish | null {
+  private label(horizon: number, firstGoal: number, maxClicks: number, live: number[][] | null): Finish | null {
     const { arena, n } = this.engine;
     const { words } = this;
     const start = new Uint32Array(words);
     start[this.rootTile >> 5] |= 1 << (this.rootTile & 31);
-    let layer: Label[] = [{ node: this.root, attacks: 0, clicks: 0, intents: start, predecessors: [] }];
+    let layer: Label[] = [{ node: this.root, clicks: 0, intents: start, predecessors: [] }];
     /** Without a live set, drop labels no better than one seen on an earlier tick. */
     const best = live ? null : new Map<number, Label>();
     const mask = new Uint32Array(words);
@@ -704,8 +690,7 @@ class Search {
       for (const from of layer) {
         if ((++this.expansions & 0x3ff) === 0 && Date.now() > this.deadline) throw new LimitReached();
         this.expand(from.node);
-        const attacks = from.attacks + this.attacksFired.data[from.node];
-        if (attacks > maxAttacks || this.boundOf(this.nextMobs.data[from.node]) > remaining) continue;
+        if (this.boundOf(this.nextMobs.data[from.node]) > remaining) continue;
         if (this.driftsApart(from.node)) continue;
         const tile = this.tileOf(from.node);
 
@@ -744,7 +729,7 @@ class Search {
               if (any === 0) clicks++;
             }
             if (intents) {
-              const candidate = { ...choice, label: from, intents, ticks: t + 1, clicks, attacks };
+              const candidate = { ...choice, label: from, intents, ticks: t + 1, clicks };
               if (!finish || this.compare(candidate, finish) < 0) finish = candidate;
             }
           }
@@ -752,26 +737,24 @@ class Search {
 
           const clicks = any !== 0 ? from.clicks : from.clicks + 1;
           const intents = after(any !== 0 ? kept : mask);
-          const key = to * 1024 + Math.min(attacks, 1023);
           const edge = { ...choice, label: from };
-          const earlier = best?.get(key);
+          const earlier = best?.get(to);
           if (
             earlier &&
             (earlier.clicks < clicks || (earlier.clicks === clicks && isSubset(intents, earlier.intents)))
           ) {
-            if (next.get(key) !== earlier) continue;
+            if (next.get(to) !== earlier) continue;
           }
-          const existing = next.get(key);
+          const existing = next.get(to);
           if (!existing || clicks < existing.clicks) {
             const label: Label = {
               node: to,
-              attacks,
               clicks,
               intents: intents.slice(),
               predecessors: [edge],
             };
-            next.set(key, label);
-            best?.set(key, label);
+            next.set(to, label);
+            best?.set(to, label);
           } else if (clicks === existing.clicks) {
             for (let w = 0; w < words; w++) existing.intents[w] |= intents[w];
             existing.predecessors.push(edge);
@@ -807,7 +790,7 @@ class Search {
       add(arena.count + n + consumed);
       return;
     }
-    if (cover === NOT_COVERED && hold === 0) out.set(this.masksFrom(tile)[move]);
+    if (cover === NOT_COVERED && hold === (items ? held + 1 : 0)) out.set(this.masksFrom(tile)[move]);
     for (let i = 0; i < n; i++) {
       if (cover !== NOT_COVERED && cover !== i) continue;
       if (hold === (items ? i + 1 : 0) && this.chase(node, i) === move) add(arena.count + i);
@@ -868,13 +851,13 @@ class Search {
    * worth visiting with real items. Tiles that steer the player identically from
    * every place they could be under an NPC are interchangeable for timing.
    */
-  runWithFreeItems(count: number, maxTicks: number, maxAttacks: number): { finish: Finish; items: number[] } | null {
+  runWithFreeItems(count: number, maxTicks: number): { finish: Finish; items: number[] } | null {
     const { arena } = this.engine;
     const bound = this.startBound;
     for (let horizon = bound; horizon <= maxTicks; horizon++) {
       this.setItems([]);
       this.itemsAnywhere = true;
-      const relaxed = this.reach(horizon, maxAttacks);
+      const relaxed = this.reach(horizon, undefined, true);
       this.itemsAnywhere = false;
       if (!relaxed) continue;
       const within = relaxed.map((layer) => new Set(layer.map((node) => this.positionKey(node))));
@@ -897,8 +880,8 @@ class Search {
       const place = (chosen: number[], from: number) => {
         if (chosen.length === count) {
           this.setItems(chosen);
-          const layers = this.reach(horizon, maxAttacks, within);
-          const finish = layers && this.label(horizon, horizon, Infinity, maxAttacks, layers);
+          const layers = this.reach(horizon, within, true);
+          const finish = layers && this.label(horizon, horizon, Infinity, layers);
           if (finish && (!best || this.compare(finish, best.finish) < 0)) {
             best = { finish, items: chosen };
             this.incumbent = best;
@@ -951,7 +934,6 @@ export function replay(problem: Problem, actions: Action[]): Solution {
   return {
     ticks: steps.length,
     clicks: actions.filter((action) => action !== null).length,
-    attacks: steps.reduce((sum, step) => sum + step.attacks, 0),
     items: problem.items ?? [],
     steps,
   };
@@ -967,8 +949,7 @@ export function solve(problem: Problem): SolveResult {
   }
   search.setItems(items.map((item) => search.engine.arena.tile(item)));
   const maxTicks = problem.maxTicks ?? 30;
-  let maxClicks = problem.maxClicks ?? Infinity;
-  let maxAttacks = problem.maxAttacks ?? Infinity;
+  const maxClicks = problem.maxClicks ?? Infinity;
 
   let best: Finish | null = null;
   let status: SolveResult["status"] = problem.direct ? "direct" : "optimal";
@@ -986,11 +967,11 @@ export function solve(problem: Problem): SolveResult {
   if (search.isSolvedAtStart()) {
     const { nodeCount: nodes, mobStateCount: mobStates, expansions } = search;
     const stats = { ms: Date.now() - startedAt, nodes, mobStates, expansions };
-    return { status, solution: { ticks: 0, clicks: 0, attacks: 0, items, steps: [] }, stats };
+    return { status, solution: { ticks: 0, clicks: 0, items, steps: [] }, stats };
   }
   try {
     if (problem.freeItems) {
-      const placed = search.runWithFreeItems(problem.freeItems, maxTicks, maxAttacks);
+      const placed = search.runWithFreeItems(problem.freeItems, maxTicks);
       if (!placed) status = problem.direct ? "direct" : "infeasible";
       else {
         best = placed.finish;
@@ -999,18 +980,15 @@ export function solve(problem: Problem): SolveResult {
       }
       return finished();
     }
-    best = search.run(maxTicks, maxClicks, maxAttacks);
+    best = search.run(maxTicks, maxClicks);
     if (!best) {
       status = problem.direct ? "direct" : "infeasible";
       return finished();
     }
-    // Criteria ranked above ticks: raise a cap from zero until it is feasible.
-    for (const criterion of order.slice(0, order.indexOf("ticks"))) {
-      const ceiling: number = best[criterion];
-      for (let cap = 0; cap <= ceiling; cap++) {
-        if (criterion === "clicks") maxClicks = cap;
-        else maxAttacks = cap;
-        const found = cap === ceiling ? null : search.run(maxTicks, maxClicks, maxAttacks);
+    // Clicks first: raise the click cap from zero until it is feasible.
+    if (order[0] === "clicks") {
+      for (let cap = 0; cap < best.clicks; cap++) {
+        const found = search.run(maxTicks, cap);
         if (!found) continue;
         best = found;
         break;

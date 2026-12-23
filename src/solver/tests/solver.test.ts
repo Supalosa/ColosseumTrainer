@@ -24,7 +24,7 @@ test("stacks a minotaur into a javelin with red-x, and the trainer agrees", () =
   const problem = problemFromUrls(MINOTAUR_START, MINOTAUR_STACKED);
   const { status, solution } = solve(problem);
   expect(status).toBe("optimal");
-  expect(solution).toMatchObject({ ticks: 11, clicks: 7, attacks: 4 });
+  expect(solution).toMatchObject({ ticks: 11, clicks: 7 });
   expect(solution.steps.some((step) => step.action?.type === "attack")).toBe(true);
 
   const trainer = new TrainerHarness(problem.mobs, problem.player, false);
@@ -46,7 +46,8 @@ test("stacks two javelins using ground items", () => {
   const last = placed.solution.steps[13];
   expect(last.mobs[0]).toMatchObject({ x: last.mobs[1].x, y: last.mobs[1].y });
 
-  expect(solve({ ...problem, freeItems: 2 }).solution).toMatchObject({ ticks: 14, clicks: 5 });
+  // One item is enough, since the first red-x is remembered across a walk click.
+  expect(solve({ ...problem, freeItems: 1 }).solution).toMatchObject({ ticks: 14, clicks: 5 });
 });
 
 test("only the last red-x'd NPC is held while running to an item", () => {
@@ -63,6 +64,13 @@ test("only the last red-x'd NPC is held while running to an item", () => {
     mobs: [{ x: 23, y: 25 }, {}],
   });
   const wanders = /move randomly/;
+  // A walk click makes the red-x inactive; clicking an item brings it back.
+  const walkUnder: Action = { type: "walk", to: { x: 23, y: 24 } };
+  expect(replay(problem, [{ type: "attack", mob: 0 }, walkUnder, take, wait]).steps[3].mobs[0]).toMatchObject({
+    x: 23,
+    y: 25,
+  });
+  expect(() => replay(problem, [walkUnder, take])).toThrow(wanders);
   expect(() => replay(problem, [take, wait])).toThrow(wanders);
   expect(() => replay(problem, [{ type: "attack", mob: 1 }, take, take])).toThrow();
   expect(() => replay(problem, [{ type: "attack", mob: 0 }, { type: "walk", to: { x: 24, y: 24 } }, wait])).toThrow(
@@ -117,7 +125,7 @@ test("never does worse than random play that reached the same position", () => {
     const played = replay(problem, actions);
     const end = played.steps[played.steps.length - 1];
     problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
-    for (const criterion of ["ticks", "clicks", "attacks"] as Criterion[]) {
+    for (const criterion of ["ticks", "clicks"] as Criterion[]) {
       const { status, solution } = solve({ ...problem, minimise: [criterion] });
       expect({ seed, status }).toEqual({ seed, status: "optimal" });
       expect({ seed, ok: solution[criterion] <= played[criterion] }).toEqual({ seed, ok: true });

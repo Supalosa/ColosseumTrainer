@@ -1,12 +1,15 @@
+import { writeFileSync } from "fs";
+
 import { MOB_STATS } from "./engine";
 import type { MobSpec } from "./engine";
 import { fromLosPoint, parsePosition, positionUrl, problemFromUrls, toLosPoint } from "./losUrl";
 import { solve } from "./solver";
+import { renderViewer } from "./viewer";
 import type { Criterion } from "./solver";
 
 const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
-  --min clicks,ticks,attacks   priority order (default ticks,clicks,attacks)
-  --max-ticks N  --max-clicks N  --max-attacks N
+  --min clicks                 fewest clicks first (default: fewest ticks)
+  --max-ticks N  --max-clicks N
   --any-player                 ignore the player's tile in the goal link
   --max-los N                  at most N NPCs may see the player at the end
   --stack                      all NPCs of the same size end on one tile
@@ -15,6 +18,7 @@ const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --free-items N               let the solver place N ground items
   --settled                    end state must hold without further input
   --range N                    weapon range for attack-clicks (default 1)
+  --html FILE                  also write an animated replay of the solve
   --time N                     time limit in seconds (default 30)`;
 
 function stackGroups(mobs: MobSpec[]): number[][] {
@@ -49,7 +53,6 @@ function main(argv: string[]) {
   problem.minimise = options.min?.split(",") as Criterion[] | undefined;
   problem.maxTicks = number("max-ticks");
   problem.maxClicks = number("max-clicks");
-  problem.maxAttacks = number("max-attacks");
   problem.playerRange = number("range");
   const seconds = number("time");
   if (seconds !== undefined) problem.timeLimitMs = seconds * 1000;
@@ -57,7 +60,7 @@ function main(argv: string[]) {
   const { status, solution, stats } = solve(problem);
   console.log(`${status} in ${stats.ms}ms (${stats.nodes} nodes, ${stats.mobStates} NPC states)`);
   if (!solution) return;
-  console.log(`${solution.ticks} ticks, ${solution.clicks} clicks, ${solution.attacks} attacks taken\n`);
+  console.log(`${solution.ticks} ticks, ${solution.clicks} clicks\n`);
   const kinds = parsePosition(urls[0]).mobs.map((mob) => mob.kind);
   const show = (point: { x: number; y: number }) => {
     const { x, y } = toLosPoint(point);
@@ -82,6 +85,11 @@ function main(argv: string[]) {
         (step.attacks ? `  [${step.attacks} attack${step.attacks > 1 ? "s" : ""}]` : ""),
     );
   });
+  if (options.html) {
+    const name = kinds.join(" + ");
+    writeFileSync(options.html, renderViewer([{ name, problem, solution }]));
+    console.log(`\nanimated replay: ${options.html}`);
+  }
   const last = solution.steps[solution.steps.length - 1];
   if (last) console.log(`\n* sees the player\n${positionUrl(kinds, last.mobs, last.player)}`);
 }

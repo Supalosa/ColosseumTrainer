@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colosseum wave solves</title>
+<meta name="claude:search" content="Animated tick-by-tick replay of Old School RuneScape Fortis Colosseum stacking solves. Play, step or scrub through each solve on a sand-coloured tile board showing the player, NPCs, clicks, red-x holds, erased tiles and ground items. Also known as a wave solver viewer or stack replay.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#efd3a0,#24130e);--ink:light-dark(#2b140c,#fbe9cb);--soft:light-dark(#6b4327,#d3ab80);--deep:light-dark(#7c2214,#c8452c);--on:#fff6e6;--line:light-dark(#cfa568,#523023)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:auto;padding:20px 16px 40px}
+h1{font:700 clamp(28px,5vw,40px)/1.05 "Alegreya",Georgia,serif;margin:0 0 14px}
+button,select{font:inherit;min-height:44px;border:2px solid var(--deep);background:none;color:var(--ink);border-radius:6px;padding:6px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+button[aria-pressed=true],#play{background:var(--deep);color:var(--on)}
+#tabs,#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#board{display:block;width:100%;margin:14px 0;border-radius:6px}
+#now{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;font-size:20px;font-weight:700}
+#say{min-height:3em;margin:4px 0 12px;font-size:18px}
+#ticks{display:flex;gap:4px;margin:0 0 12px}
+#ticks button{flex:1;padding:0;border-width:1px;border-color:var(--line);font-size:14px;line-height:1.1}
+#ticks button[aria-current=true]{background:var(--ink);color:var(--bg)}
+#ticks i{display:block;height:14px;font:700 15px/14px system-ui}
+#ticks .walk{color:#b98300}#ticks .red{color:#d8301c}
+#key{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 20px;margin:22px 0 0;padding:14px 0 0;border-top:1px solid var(--line);list-style:none;color:var(--soft)}
+#key li{display:flex;gap:8px;align-items:flex-start}
+#key canvas{flex:none;width:22px;height:22px}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@700&family=Alegreya+Sans:wght@400;700&display=swap">
+</head>
+<body>
+<main>
+<h1>Colosseum wave solves</h1>
+<div id="tabs" role="group" aria-label="Solve"></div>
+<canvas id="board" role="img" aria-label="Animated tile board"></canvas>
+<div id="now" aria-live="off"><span id="tick"></span><span id="clicks"></span></div>
+<p id="say"></p>
+<div id="ticks" role="group" aria-label="Jump to tick"></div>
+<div id="bar">
+<button id="back">Back</button><button id="play">Play</button><button id="next">Next</button>
+<label>Speed <select id="speed"><option value="2400">Slow</option><option value="1300" selected>Normal</option><option value="600">Real time</option></select></label>
+</div>
+<ul id="key"></ul>
+</main>
+<script>
+{
+const SOLVES = /*SOLVES*/[];
+const WALLS = /*WALLS*/[];
+const $ = (id) => document.getElementById(id);
+const COLOURS = {javelin:"#1d5f9e",minotaur:"#7c2214",shaman:"#2f7d4a",jaguar:"#b8621b",manticore:"#6b3a8c",shockwave:"#22777a"};
+const SIZES = {shaman:1,jaguar:2};
+const size = (kind) => SIZES[kind] || 3;
+const walls = new Set(WALLS.map(([x, y]) => x + "," + y));
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let solve = SOLVES[0], at = 0, part = 1, playing = !calm, last = 0;
+
+const name = (i) => {
+  const kind = solve.kinds[i];
+  const same = solve.kinds.filter((k) => k === kind).length > 1;
+  return kind + (same ? " " + (solve.kinds.slice(0, i + 1).filter((k) => k === kind).length) : "");
+};
+const covers = (mob, i, p) => p.x >= mob.x && p.x < mob.x + size(solve.kinds[i]) && p.y <= mob.y && p.y > mob.y - size(solve.kinds[i]);
+
+function describe(t) {
+  const f = solve.frames[t], b = solve.frames[t - 1];
+  if (!b) return "Starting position. Press Play, or step through one tick at a time.";
+  const say = [];
+  const under = b.mobs.findIndex((m, i) => covers(m, i, b.player));
+  const a = f.action;
+  if (a && a.type === "walk") say.push(`Click the tile marked with the yellow X.`);
+  if (a && a.type === "attack") say.push(under === a.mob ? `Attack the ${name(a.mob)} you are standing under. This red-x stops it moving.` : `Attack the ${name(a.mob)} to red-x it.`);
+  if (a && a.type === "take") say.push(under >= 0 ? `Click the item. The ${name(under)} stays held while you run out.` : "Click the item. The last red-x'd NPC will stay held while you run to it.");
+  if (!a) say.push("No click.");
+  const now = f.mobs.findIndex((m, i) => covers(m, i, f.player));
+  if (now >= 0) say.push(`You end the tick under the ${name(now)}.`);
+  const erased = f.cleared.length - b.cleared.length;
+  if (erased > 0) say.push(`Running through erases ${erased} tile${erased > 1 ? "s" : ""}.`);
+  f.mobs.forEach((m, i) => {
+    if (m.x === b.mobs[i].x && m.y === b.mobs[i].y) return;
+    const into = f.mobs.findIndex((o, j) => j !== i && Math.max(o.x, m.x) < Math.min(o.x + size(solve.kinds[j]), m.x + size(solve.kinds[i])) && Math.max(o.y - size(solve.kinds[j]), m.y - size(solve.kinds[i])) < Math.min(o.y, m.y));
+    if (into >= 0) say.push(`The ${name(i)} steps ${f.mobs[into].x === m.x && f.mobs[into].y === m.y ? "fully onto" : "into"} the ${name(into)}.`);
+  });
+  if (t === solve.frames.length - 1) say.push("Done.");
+  return say.join(" ");
+}
+
+function cross(c, x, y, r, colour) {
+  c.lineCap = "round";
+  for (const [w, s] of [[r * 0.75, "#1d0d08"], [r * 0.4, colour]]) {
+    c.lineWidth = w; c.strokeStyle = s; c.beginPath();
+    c.moveTo(x - r, y - r); c.lineTo(x + r, y + r); c.moveTo(x + r, y - r); c.lineTo(x - r, y + r); c.stroke();
+  }
+}
+function erased(c, x, y, u) {
+  c.save(); c.beginPath(); c.rect(x, y, u, u); c.clip();
+  c.fillStyle = "#fff3cf"; c.globalAlpha = 0.75; c.fillRect(x, y, u, u); c.globalAlpha = 1;
+  c.strokeStyle = "#2b140c"; c.lineWidth = Math.max(1, u / 16);
+  for (let k = -u; k < u; k += u / 3) { c.beginPath(); c.moveTo(x + k, y + u); c.lineTo(x + k + u, y); c.stroke(); }
+  c.restore();
+}
+function person(c, x, y, r) {
+  c.fillStyle = "#fff"; c.strokeStyle = "#1d0d08"; c.lineWidth = Math.max(2, r / 4);
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke();
+}
+function bag(c, x, y, r) {
+  c.fillStyle = "#e0301e"; c.strokeStyle = "#1d0d08"; c.lineWidth = Math.max(1.5, r / 5);
+  c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.fill(); c.stroke();
+}
+
+function draw() {
+  const el = $("board"), w = el.clientWidth;
+  if (!w || !solve) return;
+  const xs = [], ys = [];
+  for (const f of solve.frames) {
+    xs.push(f.player.x, f.player.x); ys.push(f.player.y);
+    f.mobs.forEach((m, i) => { xs.push(m.x, m.x + size(solve.kinds[i]) - 1); ys.push(m.y, m.y - size(solve.kinds[i]) + 1); });
+    if (f.action && f.action.to) { xs.push(f.action.to.x); ys.push(f.action.to.y); }
+  }
+  const x0 = Math.min(...xs) - 1, x1 = Math.max(...xs) + 2, y0 = Math.min(...ys) - 1, y1 = Math.max(...ys) + 2;
+  const u = Math.min(w / (x1 - x0), 520 / (y1 - y0)), h = u * (y1 - y0), dpr = devicePixelRatio || 1;
+  const left = (w - u * (x1 - x0)) / 2;
+  if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+    el.width = Math.round(w * dpr); el.height = Math.round(h * dpr); el.style.height = h + "px";
+  }
+  const c = el.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const X = (x) => left + (x - x0) * u, Y = (y) => (y - y0) * u;
+  c.fillStyle = "#dbb06c"; c.fillRect(0, 0, w, h);
+  for (let x = x0 - Math.ceil(left / u); x < x1 + left / u; x++) for (let y = y0; y < y1; y++) {
+    if (walls.has(x + "," + y)) { c.fillStyle = "#4b3a33"; c.fillRect(X(x), Y(y), u + 0.5, u + 0.5); c.fillStyle = "#6a554b"; c.fillRect(X(x), Y(y), u + 0.5, u * 0.2); }
+    else { c.strokeStyle = "#c39550"; c.lineWidth = 1; c.strokeRect(X(x), Y(y), u, u); }
+  }
+  const f = solve.frames[at], b = solve.frames[Math.max(0, at - 1)];
+  const ease = part * part * (3 - 2 * part), mix = (p, q) => p + (q - p) * ease;
+  const mobs = f.mobs.map((m, i) => ({ x: mix(b.mobs[i].x, m.x), y: mix(b.mobs[i].y, m.y), los: m.los }));
+  const stops = [b.player, ...(f.via ? [f.via] : []), f.player];
+  const leg = Math.min(stops.length - 2, Math.floor(ease * (stops.length - 1))), into = ease * (stops.length - 1) - leg;
+  const me = { x: stops[leg].x + (stops[leg + 1].x - stops[leg].x) * into, y: stops[leg].y + (stops[leg + 1].y - stops[leg].y) * into };
+
+  mobs.forEach((m, i) => {
+    const s = size(solve.kinds[i]) * u, pad = u * (0.06 + 0.1 * i), top = Y(m.y + 1) - s;
+    c.globalAlpha = 0.5; c.fillStyle = COLOURS[solve.kinds[i]]; c.fillRect(X(m.x) + pad, top + pad, s - 2 * pad, s - 2 * pad);
+    c.globalAlpha = 1; c.strokeStyle = COLOURS[solve.kinds[i]]; c.lineWidth = Math.max(2, u / 9); c.strokeRect(X(m.x) + pad, top + pad, s - 2 * pad, s - 2 * pad);
+  });
+  (part > 0.6 ? f : b).cleared.forEach((p) => erased(c, X(p.x) + 1, Y(p.y) + 1, u - 2));
+  mobs.forEach((m, i) => {
+    const s = size(solve.kinds[i]), px = Math.max(11, Math.min(17, u * 0.5));
+    c.font = `700 ${px}px "Alegreya Sans",system-ui,sans-serif`; c.textAlign = "center";
+    const text = name(i), half = c.measureText(text).width / 2 + 5, cx = X(m.x + s / 2);
+    const below = i % 2 === 1, ty = below ? Y(m.y + 1) - px * 0.15 : Y(m.y + 1) - s * u + px * 0.75;
+    c.fillStyle = COLOURS[solve.kinds[i]]; c.fillRect(cx - half, ty - px * 0.9, half * 2, px * 1.25);
+    c.fillStyle = "#fff"; c.fillText(text, cx, ty + px * 0.05);
+  });
+  const cx = X(me.x + 0.5), cy = Y(me.y + 0.5);
+  f.mobs.forEach((m, i) => {
+    if (!m.los || part < 1) return;
+    const s = size(solve.kinds[i]), tx = Math.max(m.x, Math.min(m.x + s - 1, f.player.x)), ty = Math.max(m.y - s + 1, Math.min(m.y, f.player.y));
+    c.setLineDash([u / 5, u / 5]); c.strokeStyle = COLOURS[solve.kinds[i]]; c.lineWidth = Math.max(1.5, u / 14);
+    c.beginPath(); c.moveTo(X(tx + 0.5), Y(ty + 0.5)); c.lineTo(cx, cy); c.stroke(); c.setLineDash([]);
+  });
+  (part < 1 ? b : f).items.forEach((p) => bag(c, X(p.x + 0.5), Y(p.y + 0.5), u * 0.3));
+  person(c, cx, cy, u * 0.34);
+  const a = f.action;
+  if (a) {
+    if (a.type === "walk") cross(c, X(a.to.x + 0.5), Y(a.to.y + 0.5), u * 0.22, "#ffd91f");
+    if (a.type === "take") cross(c, X(a.to.x + 0.5), Y(a.to.y + 0.5), u * 0.22, "#ff3a22");
+    if (a.type === "attack") { const m = mobs[a.mob], s = size(solve.kinds[a.mob]) / 2; cross(c, X(m.x + s), Y(m.y + 1 - s), u * 0.4, "#ff3a22"); }
+  }
+}
+
+function show() {
+  const total = solve.frames.length - 1;
+  const used = solve.frames.slice(0, at + 1).filter((f) => f.action).length;
+  $("tick").textContent = `Tick ${at} of ${total}`;
+  $("clicks").textContent = `Click ${used} of ${solve.frames.filter((f) => f.action).length}`;
+  $("say").textContent = describe(at);
+  $("play").textContent = playing ? "Pause" : at === total ? "Replay" : "Play";
+  [...$("ticks").children].forEach((el, i) => el.setAttribute("aria-current", i + 1 === at));
+  draw();
+}
+function go(t, animate) { at = Math.max(0, Math.min(solve.frames.length - 1, t)); part = animate && !calm ? 0 : 1; last = performance.now(); show(); }
+function pick(i) {
+  solve = SOLVES[i];
+  [...$("tabs").children].forEach((el, k) => el.setAttribute("aria-pressed", k === i));
+  $("ticks").innerHTML = solve.frames.slice(1).map((f, k) => {
+    const a = f.action, kind = !a ? "" : a.type === "walk" ? "walk" : "red";
+    return `<button aria-label="Tick ${k + 1}${a ? ", click" : ""}"><i class="${kind}">${a ? "✕" : ""}</i>${k + 1}</button>`;
+  }).join("");
+  [...$("ticks").children].forEach((el, k) => (el.onclick = () => { playing = false; go(k + 1, true); }));
+  go(0);
+}
+function frame(now) {
+  const length = Number($("speed").value), move = length * 0.6;
+  if (part < 1) { part = Math.min(1, (now - last) / move); draw(); }
+  if (playing && now - last > length) {
+    if (at < solve.frames.length - 1) go(at + 1, true);
+    else { playing = false; show(); }
+  }
+  requestAnimationFrame(frame);
+}
+
+SOLVES.forEach((s, i) => {
+  const el = document.createElement("button");
+  el.textContent = s.name; el.onclick = () => { playing = !calm; pick(i); }; $("tabs").append(el);
+});
+$("tabs").hidden = SOLVES.length < 2;
+$("play").onclick = () => { const end = at === solve.frames.length - 1; playing = !playing; if (playing && end) go(0); else { last = performance.now(); show(); } };
+$("back").onclick = () => { playing = false; go(at - 1); };
+$("next").onclick = () => { playing = false; go(at + 1, true); };
+[["You", (c) => person(c, 22, 22, 14)], ["Walk click", (c) => cross(c, 22, 22, 11, "#ffd91f")], ["Red-x click: attack or take item", (c) => cross(c, 22, 22, 11, "#ff3a22")],
+ ["Erased tile: other NPCs can step in", (c) => erased(c, 3, 3, 38)], ["Item on the floor", (c) => bag(c, 22, 22, 14)],
+ ["Dashed line: NPC can see you, so it stays still", (c) => { c.setLineDash([8, 7]); c.lineWidth = 5; c.strokeStyle = COLOURS.javelin; c.moveTo(2, 40); c.lineTo(42, 4); c.stroke(); }]]
+.forEach(([text, paint]) => {
+  const li = document.createElement("li"), cv = document.createElement("canvas");
+  cv.width = cv.height = 44; paint(cv.getContext("2d")); li.append(cv, text); $("key").append(li);
+});
+const ro = new ResizeObserver(draw); ro.observe($("board"));
+pick(0);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

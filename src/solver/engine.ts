@@ -10,10 +10,11 @@ import type { Point } from "./arena";
  * (NPC state, player tile). The search relies on that.
  *
  * Standing under an NPC makes it wander randomly, unless it is the last NPC the
- * player red-x'd: that one does not enter its movement cycle at all. Attacking
- * an NPC red-x's it and walking away cancels it (both as in osrs-sdk). Clicking a
- * ground item keeps it, so items let the player steer while the NPC stays held.
- * The SDK does not implement that last part, so parity tests cannot cover it.
+ * player red-x'd and the red-x is active: that one does not enter its movement
+ * cycle at all. Attacking an NPC red-x's it. A walk click makes the red-x inactive
+ * but the NPC is still remembered, and clicking a ground item activates it again,
+ * so items let the player steer while the NPC stays held. The SDK does not
+ * implement the item part, so parity tests cannot cover it.
  */
 export type MobKind = "shaman" | "javelin" | "jaguar" | "manticore" | "minotaur" | "shockwave";
 
@@ -71,6 +72,8 @@ export class Engine {
   constructor(
     readonly kinds: MobKind[],
     readonly playerRange = 1,
+    /** NPC attack timers never affect movement, so the search leaves them out of its states. */
+    private readonly trackAttacks = true,
   ) {
     this.n = kinds.length;
     this.size = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].size);
@@ -89,8 +92,8 @@ export class Engine {
       }
       const delay = Math.max(0, Math.min(15, spec.delay ?? 0));
       // An uncharged manticore's delay is overwritten the moment it sees the player.
-      const charged = spec.kind === "manticore" && !!spec.charged;
-      const usefulDelay = spec.kind === "manticore" && !charged ? 0 : delay;
+      const charged = this.trackAttacks && spec.kind === "manticore" && !!spec.charged;
+      const usefulDelay = !this.trackAttacks || (spec.kind === "manticore" && !charged) ? 0 : delay;
       return (
         this.arena.tile(spec) | (usefulDelay << DELAY_SHIFT) | (charged ? CHARGED : 0) | (spec.spawning ? SPAWNING : 0)
       );
@@ -157,6 +160,10 @@ export class Engine {
     }
     flags[playerGrid] = 0;
 
+    if (!this.trackAttacks) {
+      for (let i = 0; i < n; i++) dst[i] &= ~SPAWNING;
+      return 0;
+    }
     let attacks = 0;
     for (let i = 0; i < n; i++) {
       const mob = dst[i];
@@ -200,6 +207,12 @@ export class Engine {
     for (let b = 0; b < s * s; b++) {
       if (((mob >> (HOLE_SHIFT + b)) & 1) === 0) visit(idAt[base - Math.floor(b / s) * GRID + (b % s)]);
     }
+  }
+
+  clips(i: number, mob: number, tile: number): boolean {
+    let found = false;
+    this.forEachClippedTile(i, mob, (clipped) => (found = found || clipped === tile));
+    return found;
   }
 
   /** Erase clip flags under a tile the player walked over. Returns whether anything changed. */
@@ -344,11 +357,14 @@ export class Simulation {
   readonly engine: Engine;
   mobs: Int32Array;
   player: number;
-  /** Last NPC red-x'd, and whether the player is still running to attack it. */
+  /** Last NPC red-x'd, whether that is active, and whether the player is running to attack it. */
   private held = -1;
+  private active = false;
   private chasing = false;
   private seeking = -1;
   private readonly items: number[];
+  /** Tile the player ran over on the last tick without stopping, or -1. */
+  passedThrough = -1;
   private destination: number;
   private scratch: Int32Array;
 
@@ -369,10 +385,10 @@ export class Simulation {
     if (action) {
       this.seeking = -1;
       this.chasing = action.type === "attack";
+      this.active = action.type !== "walk";
     }
     if (action?.type === "walk") {
       this.destination = arena.tile(action.to);
-      this.held = -1;
     } else if (action?.type === "attack") {
       this.held = action.mob;
     } else if (action?.type === "take") {
@@ -381,7 +397,7 @@ export class Simulation {
     }
 
     const covered = engine.coveredBy(this.mobs, 0, this.player);
-    if (covered !== NOT_COVERED && covered !== this.held) {
+    if (covered !== NOT_COVERED && !(this.active && covered === this.held)) {
       throw new Error("Player is under an NPC that will move randomly");
     }
     const attacks = engine.stepMobs(this.mobs, 0, this.player, this.scratch);
@@ -400,12 +416,29 @@ export class Simulation {
       : arena.moveOf[this.player * arena.count + this.destination];
     if (this.chasing) this.destination = this.player;
     const { mid, to } = arena.moves[this.player][index];
+    this.passedThrough = mid;
     if (to !== this.player) {
       if (mid >= 0) engine.punch(this.mobs, mid);
       engine.punch(this.mobs, to);
       this.player = to;
     }
     return this.snapshot(attacks);
+  }
+
+  /** NPC tiles whose clip flags the player has erased. */
+  clearedTiles(): Point[] {
+    const { arena, kinds } = this.engine;
+    const cleared: Point[] = [];
+    for (let id = 0; id < arena.count; id++) {
+      const point = arena.point(id);
+      const over = kinds.map((_, i) => i).filter((i) => this.engine.covers(i, this.mobs[i], id));
+      if (over.length && !over.some((i) => this.engine.clips(i, this.mobs[i], id))) cleared.push(point);
+    }
+    return cleared;
+  }
+
+  itemsLeft(): Point[] {
+    return this.items.filter((item) => item >= 0).map((item) => this.engine.arena.point(item));
   }
 
   snapshot(attacks = 0): Snapshot {

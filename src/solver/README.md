@@ -6,6 +6,7 @@ rules, with no rendering or SDK dependency.
 
     npm run solve -- '<start link>' '<goal link>'
     npm run solve -- '<start link>' --stack --direct --items '16,12;14,8'
+    npm run solve -- '<start link>' '<goal link>' --html replay.html
     npm run solve            # lists every option
     npm run solve:bench
 
@@ -29,10 +30,10 @@ NPC are part of the NPC state; they are what makes stacking possible.
 
 - The Fremennik warband, reinforcements, damage, deaths and run energy.
 - Random wandering. Ending a tick under an NPC that is not red-x'd is illegal.
-- "Attacks" counts attacks launched at the player; a manticore volley is one.
+- Attacks launched at the player are shown in the output but never optimised.
 
-The ground item rule (a red-x'd NPC stays held while the player runs to an item)
-is not in osrs-sdk, so it is the one rule not tested against the trainer.
+The ground item rule (clicking an item holds the last red-x'd NPC, even if the
+player has walked since) is not in osrs-sdk, so it is the one rule not tested against the trainer.
 
 ## Tests
 

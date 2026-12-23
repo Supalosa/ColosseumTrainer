@@ -499,6 +499,10 @@ export class Simulation {
     return cleared;
   }
 
+  isUnderNpc(point: Point): boolean {
+    return this.engine.coveredBy(this.mobs, 0, this.engine.arena.tile(point)) !== NOT_COVERED;
+  }
+
   itemsLeft(): Point[] {
     return this.items.filter((item) => item >= 0).map((item) => this.engine.arena.point(item));
   }

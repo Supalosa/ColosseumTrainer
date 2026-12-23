@@ -22,6 +22,12 @@ Links are los.colosim.com positions, and printed coordinates match that site.
   `infeasible` are exact. `--direct` results rely on the assumptions documented
   on `Problem.direct`.
 
+A click on a tile or ground item that an NPC is standing on (when you click, not when
+you arrive) counts as 2 clicks, because in the game it has to be a shift-click. The
+solver therefore looks for tiles past the NPC first. Attacking an NPC is one click.
+`--npc-click-cost 1` turns this off. With `--free-items` the item tiles are chosen for
+the fewest ticks, so the click count is the best found rather than a proven minimum.
+
 NPCs act before the player each tick, so one NPC update is shared by every move
 the player could make. Clip flags that the player erases by running through an
 NPC are part of the NPC state; they are what makes stacking possible.

@@ -137,7 +137,7 @@ export function drawSetup(ctx: Context, los: LineOfSight, images: Images) {
 
 /** Extras for a solve: the path run on this tick, the click made, and the player's hits on the tape. */
 export function drawPlayback(ctx: Context, los: LineOfSight, { frames }: Playback, tick: number) {
-  const { player, via, action, hit, items } = frames[tick];
+  const { player, via, action, hit, items, shift } = frames[tick];
   drawCleared(ctx, los.clearedTiles());
   drawItems(
     ctx,
@@ -161,6 +161,17 @@ export function drawPlayback(ctx: Context, los: LineOfSight, { frames }: Playbac
   else if (action) {
     const { x, y } = (action as { to: { x: number; y: number } }).to;
     cross(ctx, centre(x), centre(y), 7, action.type === "take" ? "#ff2a1a" : "#ffe600");
+    if (shift) {
+      ctx.save();
+      ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#111";
+      ctx.fillRect(centre(x) - 17, centre(y) + 12, 34, 15);
+      ctx.fillStyle = "#fff";
+      ctx.textBaseline = "middle";
+      ctx.fillText("shift", centre(x), centre(y) + 20);
+      ctx.restore();
+    }
   }
 
   // The tape's last column is the player's own attacks.

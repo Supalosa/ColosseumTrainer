@@ -19,6 +19,7 @@ export function renderViewer(solves: { name: string; problem: Problem; solution:
     kinds: problem.mobs.map((mob) => mob.kind),
     timers: !!problem.noHeal,
     every: problem.attackEvery ?? 0,
+    npcClickCost: problem.npcClickCost ?? 2,
     frames: frames(problem, solution),
   }));
   const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");

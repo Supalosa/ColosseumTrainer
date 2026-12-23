@@ -1,5 +1,6 @@
 import { getArena } from "../arena";
-import { MOB_STATS, Simulation } from "../engine";
+import type { Point } from "../arena";
+import { Engine, MOB_STATS, mobTile, MULTIPLE, NOT_COVERED, Simulation } from "../engine";
 import type { Action, MobKind, MobSpec } from "../engine";
 import { fromLosPoint, positionUrl, problemFromUrls } from "../losUrl";
 import { healTicks, losesNoTicks, replay, solve } from "../solver";
@@ -28,7 +29,7 @@ test("stacks a minotaur into a javelin with red-x, and the trainer agrees", () =
   expect(solution.steps.some((step) => step.action?.type === "attack")).toBe(true);
 
   const trainer = new TrainerHarness(problem.mobs, problem.player, false);
-  for (const { action, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
+  for (const { action, shift: _, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
 });
 
 test("stacks two javelins using ground items", () => {
@@ -139,6 +140,131 @@ test("never does worse than random play that reached the same position", () => {
   expect(red).toBeGreaterThan(20);
 });
 
+/**
+ * Fewest clicks for each reachable end position, by trying every click on every tick.
+ */
+function bruteForce(mobs: MobSpec[], player: Point, ticks: number, npcClickCost: number): Map<string, number> {
+  const engine = new Engine(mobs.map((mob) => mob.kind));
+  const { arena, n } = engine;
+  const tiles = Array.from({ length: arena.count }, (_, id) => id);
+  // The click being followed: a tile from the list, or an NPC.
+  const intents = [...tiles, ...mobs.map((_, i) => -1 - i)];
+  type State = { mobs: Int32Array; tile: number; costs: number[] };
+  const start = arena.tile(player);
+  const root: State = {
+    mobs: engine.encode(mobs),
+    tile: start,
+    costs: intents.map((intent) => (intent === start ? 0 : Infinity)),
+  };
+  let layer = new Map([["", root]]);
+  const ends = new Map([[[start, ...Array.from(root.mobs, mobTile)].join(), 0]]);
+  for (let t = 0; t < ticks; t++) {
+    const next = new Map<string, State>();
+    layer.forEach((state) => {
+      const least = Math.min(...state.costs);
+      const cover = engine.coveredBy(state.mobs, 0, state.tile);
+      const after = new Int32Array(n);
+      engine.stepMobs(state.mobs, 0, state.tile, after);
+      intents.forEach((intent, k) => {
+        // Any NPC on top of the player that is not being attacked would wander off.
+        if (cover !== NOT_COVERED && (cover === MULTIPLE || intent !== -1 - cover)) return;
+        const shift = intent >= 0 && engine.coveredBy(state.mobs, 0, intent) !== NOT_COVERED;
+        const cost = Math.min(state.costs[k], least + (shift ? npcClickCost : 1));
+        const index =
+          intent < 0
+            ? engine.chase(-1 - intent, after[-1 - intent], state.tile)
+            : arena.moveOf[state.tile * arena.count + intent];
+        const { mid, to } = arena.moves[state.tile][index];
+        const moved = after.slice();
+        if (to !== state.tile) {
+          if (mid >= 0) engine.punch(moved, mid);
+          engine.punch(moved, to);
+        }
+        const key = `${moved.join()}/${to}`;
+        if (!next.has(key)) next.set(key, { mobs: moved, tile: to, costs: intents.map(() => Infinity) });
+        const { costs } = next.get(key);
+        costs[k] = Math.min(costs[k], cost);
+      });
+    });
+    layer = next;
+    layer.forEach((state) => {
+      const key = [state.tile, ...Array.from(state.mobs, mobTile)].join();
+      ends.set(key, Math.min(ends.get(key) ?? Infinity, ...state.costs));
+    });
+  }
+  return ends;
+}
+
+test("clicks on tiles under an NPC count double, and brute force finds the same fewest", () => {
+  const arena = getArena();
+  const kinds = Object.keys(MOB_STATS) as MobKind[];
+  const seen = { compared: 0, dearer: 0, shifted: 0 };
+  for (let seed = FIRST_SEED; seed < FIRST_SEED + 12; seed++) {
+    const next = mulberry32(seed);
+    const player = arena.point(next(arena.count));
+    const near = Array.from({ length: arena.count }, (_, id) => arena.point(id)).filter(
+      ({ x, y }) => Math.max(Math.abs(x - player.x), Math.abs(y - player.y)) <= 3,
+    );
+    const mobs: MobSpec[] = [];
+    while (mobs.length < 2) {
+      const spec: MobSpec = { kind: kinds[next(kinds.length)], ...near[next(near.length)] };
+      try {
+        new Simulation([spec], player);
+        mobs.push(spec);
+      } catch {
+        // Does not fit; draw again.
+      }
+    }
+    const ticks = 3;
+    const double = Array.from(bruteForce(mobs, player, ticks, 2));
+    const single = bruteForce(mobs, player, ticks, 1);
+    for (let i = 0; i < 25 && double.length; i++) {
+      // Favour ends that the rule makes dearer.
+      const dearer = double.filter(([key, cost]) => cost > single.get(key));
+      const pool = i % 2 && dearer.length ? dearer : double;
+      const [key, clicks] = pool[next(pool.length)];
+      const [tile, ...at] = key.split(",").map((id) => arena.point(Number(id)));
+      const goal = { player: [tile], mobs: at.map((point) => ({ at: [point] })) };
+      for (const npcClickCost of [1, 2] as const) {
+        const problem: Problem = { mobs, player, goal, maxTicks: ticks, minimise: ["clicks"], npcClickCost };
+        const { status, solution } = solve(problem);
+        const least = npcClickCost === 1 ? single.get(key) : clicks;
+        expect({ seed, key, status }).toEqual({ seed, key, status: "optimal" });
+        expect({ seed, key, npcClickCost, clicks: solution.clicks }).toEqual({
+          seed,
+          key,
+          npcClickCost,
+          clicks: least,
+        });
+        if (solution.steps.some((step) => step.shift)) seen.shifted++;
+        seen.compared++;
+      }
+      if (clicks > single.get(key)) seen.dearer++;
+    }
+  }
+  expect(seen.compared).toBeGreaterThan(300);
+  expect(seen.dearer).toBeGreaterThan(50);
+  expect(seen.shifted).toBeGreaterThan(50);
+});
+
+test("clicks past the javelin instead of inside it", () => {
+  const { mobs, player } = problemFromUrls("https://los.colosim.com/?11082.07075.#2055");
+  const { solution } = solve({
+    mobs,
+    player,
+    noHeal: {},
+    attackEvery: 5,
+    goal: {
+      overlap: [{ mobs: [0, 1], tiles: 3 }],
+      mobs: [null, { los: true }],
+      settled: true,
+      keepsAttacking: true,
+    },
+  });
+  expect(solution).toMatchObject({ ticks: 8, clicks: 7 });
+  expect(solution.steps.some((step) => step.shift)).toBe(false);
+});
+
 test("pulls a javelin one tile into its neighbour from behind the pillar", () => {
   const problem = problemFromUrls(
     "https://los.colosim.com/?14102.11102.#2567",
@@ -227,7 +353,7 @@ test("stacks without losing a tick, and the trainer agrees", () => {
   expect(solution.steps.map((step) => step.hit)).toEqual([-1, 0, -1, -1, -1, -1, 0, -1, -1, -1, -1]);
 
   const trainer = new TrainerHarness(problem.mobs, problem.player, false);
-  for (const { action, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
+  for (const { action, shift: _, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
   // The next attack still lands on time, with both NPCs in place.
   const after = trainer.step({ type: "attack", mob: 0 });
   expect(after.hit).toBe(0);
@@ -258,7 +384,7 @@ test("overlaps a minotaur and a javelin by three tiles without it ever healing",
   for (const { steps } of [solution, steady.solution]) {
     const trainer = new TrainerHarness(mobs, player, false);
     let wounded = false;
-    for (const { action, ...expected } of steps) {
+    for (const { action, shift: _, ...expected } of steps) {
       const actual = trainer.step(action);
       expect(actual).toEqual(expected);
       // Off cooldown at the end of a tick means it was ready but could not attack.
@@ -287,7 +413,7 @@ test("dragging under the minotaur stacks it whichever way it steps", () => {
       expect(losesNoTicks(solution, 5)).toBe(true);
       expect(healTicks(problem, solution)).toEqual([]);
       const trainer = new TrainerHarness(mobs, player, false);
-      solution.steps.forEach(({ action, wander: way, ...expected }) => {
+      solution.steps.forEach(({ action, wander: way, shift: _, ...expected }) => {
         expect(trainer.step(action, way)).toEqual(expected);
       });
       const end = solution.steps[6];
@@ -303,11 +429,12 @@ test("dragging under the minotaur stacks it whichever way it steps", () => {
 });
 
 // Click the far javelin and let the run there go under the minotaur, from each row beside the pillar.
+// Only the sidestep before the last attack has to be a shift-click, and in row 8 sometimes the first step.
 test.each([
-  { row: 8, ticks: 8, clicks: ["attack", null, "10,6", "12,6", "attack", "13,6", "attack", null] },
-  { row: 9, ticks: 8, clicks: ["6,7", "attack", null, "12,7", "attack", "13,7", "attack", null] },
-  { row: 10, ticks: 8, clicks: ["7,8", "attack", null, "12,7", "attack", "13,7", "attack", null] },
-  { row: 11, ticks: 9, clicks: ["7,8", null, "attack", null, "12,7", "attack", "13,7", "attack", null] },
+  { row: 8, ticks: 8, clicks: ["attack", null, "10,6", "14,6", "attack", "13,6", "attack", null] },
+  { row: 9, ticks: 8, clicks: ["6,7", "attack", null, "14,7", "attack", "13,7", "attack", null] },
+  { row: 10, ticks: 8, clicks: ["7,8", "attack", null, "14,7", "attack", "13,7", "attack", null] },
+  { row: 11, ticks: 9, clicks: ["7,8", null, "attack", null, "14,7", "attack", "13,7", "attack", null] },
 ])("an attack dragged under the minotaur from row $row works on every roll", ({ row, ticks, clicks }) => {
   const start = problemFromUrls(MINOTAUR_START);
   const mobs = [{ ...start.mobs[0], ...fromLosPoint({ x: 11, y: row }) }, start.mobs[1]];
@@ -336,10 +463,11 @@ test.each([
     }
     rolls++;
     const solution = replay(problem, actions, wander);
+    expect(solution.clicks).toBeLessThanOrEqual(row === 8 ? 8 : 7);
     expect(losesNoTicks(solution, 5)).toBe(true);
     expect(healTicks({ ...problem, mobs }, solution)).toEqual([]);
     const trainer = new TrainerHarness(mobs, player, false);
-    solution.steps.forEach(({ action, wander: way, ...expected }) => {
+    solution.steps.forEach(({ action, wander: way, shift: _, ...expected }) => {
       expect(trainer.step(action, way)).toEqual(expected);
     });
     const [javelin, minotaur] = solution.steps[ticks - 1].mobs;

@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Seconds to search for. Clicks take longer, as every tick count has to be tried. */
-export const timeLimit = ({ minimise }: Settings) => (minimise === "clicks" ? 60 : 30);
+export const timeLimit = ({ minimise }: Settings) => (minimise === "clicks" ? 120 : 30);
 
 export const npcName = (mob: Mob, index: number) => {
   const kind = KINDS[mob[2]];

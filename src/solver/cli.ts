@@ -5,7 +5,7 @@ import type { MobSpec } from "./engine";
 import { fromLosPoint, parsePosition, positionUrl, problemFromUrls, toLosPoint } from "./losUrl";
 import { solve } from "./solver";
 import { renderViewer } from "./viewer";
-import type { Criterion } from "./solver";
+import type { Criterion, Problem } from "./solver";
 
 const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --min clicks                 fewest clicks first (default: fewest ticks)
@@ -20,6 +20,7 @@ const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --overlap A,B,N              NPCs number A and B end up sharing exactly N tiles
   --no-heal                    after you hit another NPC, minotaurs off cooldown must always be able to attack you
   --no-tick-loss N             attack an NPC every N ticks (first within N), e.g. 5
+  --npc-click-cost N           what a click on a tile under an NPC counts for (default 2: it is a shift-click)
   --range N                    weapon range for attack-clicks (default 1)
   --html FILE                  also write an animated replay of the solve
   --time N                     time limit in seconds (default 30)`;
@@ -64,6 +65,8 @@ function main(argv: string[]) {
   problem.attackEvery = number("no-tick-loss");
   problem.goal.keepsAttacking = problem.attackEvery !== undefined;
   problem.playerRange = number("range");
+  problem.npcClickCost = number("npc-click-cost") as Problem["npcClickCost"];
+  if (![undefined, 1, 2].includes(problem.npcClickCost)) throw new Error("--npc-click-cost must be 1 or 2");
   const seconds = number("time");
   if (seconds !== undefined) problem.timeLimitMs = seconds * 1000;
 
@@ -84,11 +87,11 @@ function main(argv: string[]) {
     const input = !action
       ? ""
       : action.type === "walk"
-        ? `click ${show(action.to)}`
+        ? `${step.shift ? "shift-" : ""}click ${show(action.to)}`
         : action.type === "attack"
           ? `attack ${kinds[action.mob]} #${action.mob + 1}`
-          : `take item ${show(solution.items[action.item])}`;
-    if (action) clicks++;
+          : `${step.shift ? "shift-" : ""}take item ${show(solution.items[action.item])}`;
+    if (action) clicks += step.shift ? problem.npcClickCost ?? 2 : 1;
     const mobs = step.mobs.map((mob, m) => `${kinds[m]}${show(mob)}${mob.los ? "*" : ""}`).join(" ");
     console.log(
       `${String(i + 1).padStart(4)} ${(action ? String(clicks) : "").padStart(6)}  ${input.padEnd(22)} player${show(step.player).padEnd(8)} ${mobs}` +

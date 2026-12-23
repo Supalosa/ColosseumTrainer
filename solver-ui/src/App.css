@@ -218,6 +218,15 @@ button[aria-pressed="true"] {
   background: #ffbe3d;
 }
 
+.tick.shift::after {
+  content: "2×";
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  font-size: 10px;
+  font-weight: bold;
+}
+
 .tick[aria-current="true"] {
   outline: 3px solid #111;
 }

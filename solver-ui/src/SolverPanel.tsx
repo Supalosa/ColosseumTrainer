@@ -208,7 +208,8 @@ export function SolverPanel({ los, ui, notify }: { los: LineOfSight; ui: Ui; not
     if (!action) return ui.playbackTick === 0 ? "Start" : "No click";
     if (action.type === "attack") return `Attack ${names[action.mob]}`;
     const { x, y } = (action as { to: { x: number; y: number } }).to;
-    return `${action.type === "take" ? "Click the item on" : "Walk to"} (${x}, ${y})`;
+    const what = action.type === "take" ? "the item on " : "";
+    return frame?.shift ? `Shift-click ${what}(${x}, ${y}), under an NPC (2 clicks)` : `Click ${what}(${x}, ${y})`;
   };
 
   return (
@@ -431,9 +432,9 @@ export function SolverPanel({ los, ui, notify }: { los: LineOfSight; ui: Ui; not
               {shown.frames.map((f, tick) => (
                 <button
                   key={tick}
-                  className={`tick ${f.action?.type ?? ""}`}
+                  className={`tick ${f.action?.type ?? ""} ${f.shift ? "shift" : ""}`}
                   aria-current={tick === ui.playbackTick}
-                  aria-label={`Tick ${tick}${f.action ? `, ${f.action.type}` : ""}${f.hit >= 0 ? ", hit" : ""}`}
+                  aria-label={`Tick ${tick}${f.action ? `, ${f.shift ? "shift-" : ""}${f.action.type}` : ""}${f.hit >= 0 ? ", hit" : ""}`}
                   onClick={() => los.seekPlayback(tick)}
                 >
                   {tick}

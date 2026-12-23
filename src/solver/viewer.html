@@ -71,9 +71,10 @@ function describe(t) {
   const say = [];
   const under = b.mobs.findIndex((m, i) => covers(m, i, b.player));
   const a = f.action;
-  if (a && a.type === "walk") say.push(`Click the tile marked with the yellow X.`);
+  if (a && a.type === "walk") say.push(f.shift ? `Shift-click the tile marked with the yellow X, since an NPC is on it (counts as ${solve.npcClickCost}).` : "Click the tile marked with the yellow X.");
   if (a && a.type === "attack") say.push(under === a.mob ? `Attack the ${name(a.mob)} you are standing under. This red-x stops it moving.` : `Attack the ${name(a.mob)} to red-x it.`);
   if (a && a.type === "take") say.push(under >= 0 ? `Click the item. The ${name(under)} stays held while you run out.` : "Click the item. The last red-x'd NPC will stay held while you run to it.");
+  if (a && a.type === "take" && f.shift) say.push(`An NPC is on the item, so that is a shift-click (counts as ${solve.npcClickCost}).`);
   if (!a) say.push("No click.");
   const now = f.mobs.findIndex((m, i) => covers(m, i, f.player));
   if (now >= 0) say.push(`You end the tick under the ${name(now)}.`);
@@ -191,9 +192,9 @@ function draw() {
 
 function show() {
   const total = solve.frames.length - 1;
-  const used = solve.frames.slice(0, at + 1).filter((f) => f.action).length;
+  const count = (frames) => frames.reduce((sum, f) => sum + (f.shift ? solve.npcClickCost : f.action ? 1 : 0), 0);
   $("tick").textContent = `Tick ${at} of ${total}`;
-  $("clicks").textContent = `Click ${used} of ${solve.frames.filter((f) => f.action).length}`;
+  $("clicks").textContent = `Click ${count(solve.frames.slice(0, at + 1))} of ${count(solve.frames)}`;
   $("say").textContent = describe(at);
   $("play").textContent = playing ? "Pause" : at === total ? "Replay" : "Play";
   [...$("ticks").children].forEach((el, i) => el.setAttribute("aria-current", i + 1 === at));

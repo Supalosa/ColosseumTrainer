@@ -56,15 +56,22 @@ export type Problem = {
    * attack there.
    */
   noHeal?: { near?: boolean };
+  /**
+   * What a click on a tile or item under an NPC counts for. The default is 2, since
+   * it has to be a shift-click. Attacking an NPC is always one click.
+   */
+  npcClickCost?: 1 | 2;
   timeLimitMs?: number;
   maxNodes?: number;
 };
 
 export type Solution = {
   ticks: number;
+  /** Shift-clicks count for Problem.npcClickCost. */
   clicks: number;
   items: Point[];
-  steps: (Snapshot & { action: Action; wander?: number[] })[];
+  /** `shift` marks clicks on a tile that an NPC was standing on. */
+  steps: (Snapshot & { action: Action; wander?: number[]; shift?: boolean })[];
 };
 
 export type SolveResult = {
@@ -150,7 +157,7 @@ class InternTable {
 
 type Label = {
   node: number;
-  /** Fewest clicks that reach this node, and every intent the player may hold at that cost. */
+  /** Clicks spent to reach this node, and every intent the player may hold at that cost. */
   clicks: number;
   intents: Uint32Array;
   predecessors: Edge[];
@@ -223,6 +230,7 @@ class Search {
   private readonly choiceHold: number[] = [];
   private readonly choicePhase: number[] = [];
   private choiceCount = 0;
+  private readonly shiftSets = new Map<number, Uint32Array>();
   private readonly weaponSpeed: number;
   private readonly deadline: number;
   private readonly maxNodes: number;
@@ -283,6 +291,7 @@ class Search {
   }
 
   setItems(items: number[]) {
+    this.shiftSets.clear();
     if (items.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} items are supported`);
     this.items = items;
     this.root = this.internNode(
@@ -809,10 +818,45 @@ class Search {
     return resting;
   }
 
+  /** Intents that need a shift-click from this node: tiles and items that an NPC is on top of. */
+  private shiftIntents(node: number): Uint32Array {
+    const mobState = this.mobStateOf(node);
+    const known = this.shiftSets.get(mobState);
+    if (known) return known;
+    const found = new Uint32Array(this.words);
+    if (this.problem.npcClickCost !== 1) {
+      const { arena } = this.engine;
+      const under = (tile: number) =>
+        this.engine.coveredBy(this.mobStates.rows.data, mobState * this.engine.n, tile) !== NOT_COVERED;
+      const add = (intent: number) => (found[intent >> 5] |= 1 << (intent & 31));
+      for (let tile = 0; tile < arena.count; tile++) if (under(tile)) add(tile);
+      this.items.forEach((tile, j) => under(tile) && add(arena.count + this.engine.n + j));
+    }
+    this.shiftSets.set(mobState, found);
+    return found;
+  }
+
   /**
-   * Forward pass that tracks clicks. An intent that costs one click more than the
-   * node's minimum is never stored: re-clicking now costs the same.
+   * Whether reaching a node with these intents offers anything over the labels it
+   * already has. From the cheapest one, any intent can be clicked afresh for one
+   * click, or two if an NPC is on it. So only intents an NPC has since moved onto
+   * are worth one click more than the cheapest, and nothing is worth two.
    */
+  private isUseful(labels: Label[] | undefined, node: number, clicks: number, intents: Uint32Array): boolean {
+    if (!labels) return true;
+    let least = Infinity;
+    for (const label of labels) least = Math.min(least, label.clicks);
+    if (clicks > least + 1) return false;
+    const shift = clicks > least ? this.shiftIntents(node) : null;
+    for (let w = 0; w < this.words; w++) {
+      let left = shift ? intents[w] & shift[w] : intents[w];
+      for (const label of labels) if (label.clicks <= clicks) left &= ~label.intents[w];
+      if (left !== 0) return true;
+    }
+    return false;
+  }
+
+  /** Forward pass that tracks clicks. */
   private label(horizon: number, firstGoal: number, maxClicks: number, live: number[][] | null): Finish | null {
     const { arena } = this.engine;
     const { words } = this;
@@ -820,14 +864,15 @@ class Search {
     start[this.rootTile >> 5] |= 1 << (this.rootTile & 31);
     let layer: Label[] = [{ node: this.root, clicks: 0, intents: start, predecessors: [] }];
     /** Without a live set, drop labels no better than one seen on an earlier tick. */
-    const best = live ? null : new Map<number, Label>();
+    const best = live ? null : new Map<number, Label[]>();
     const mask = new Uint32Array(words);
-    const kept = new Uint32Array(words);
+    // The intents behind an outcome, split by what they cost: still held, clicked, or shift-clicked.
+    const byCost = [new Uint32Array(words), new Uint32Array(words), new Uint32Array(words)];
 
     for (let t = 0; t < horizon; t++) {
       if (live) this.mark(live[t + 1]);
       const remaining = horizon - t - 1;
-      const next = new Map<number, Label>();
+      const next = new Map<number, Label[]>();
       let finish: Finish | null = null;
       for (const from of layer) {
         if ((++this.expansions & 0x3ff) === 0 && Date.now() > this.deadline) throw new LimitReached();
@@ -835,77 +880,83 @@ class Search {
         if (this.boundOf(this.nextMobs.data[from.node]) > remaining) continue;
         if (this.driftsApart(from.node) || this.heals(from.node)) continue;
         const tile = this.tileOf(from.node);
+        const shift = this.shiftIntents(from.node);
 
         for (const choice of this.choices(from.node)) {
           const { move, items, hold, phase, consumed } = choice;
           if (this.playerBound[arena.moves[tile][move].to] > remaining) continue;
           this.intentsFor(from.node, choice, mask);
-          let any = 0;
-          for (let w = 0; w < words; w++) any |= kept[w] = mask[w] & from.intents[w];
-          // Being idle is a state to remain in, not something to click.
-          mask[this.idleIntent >> 5] &= ~(1 << (this.idleIntent & 31));
-          if (any === 0 && (from.clicks >= maxClicks || mask.every((word) => word === 0))) continue;
+          const [kept, clicked, shifted] = byCost;
+          let anyKept = 0;
+          let anyClicked = 0;
+          let anyShifted = 0;
+          for (let w = 0; w < words; w++) anyKept |= kept[w] = mask[w] & from.intents[w];
+          if (from.clicks < maxClicks) {
+            // Being idle is a state to remain in, not something to click.
+            mask[this.idleIntent >> 5] &= ~(1 << (this.idleIntent & 31));
+            for (let w = 0; w < words; w++) {
+              anyClicked |= clicked[w] = mask[w] & ~shift[w];
+              anyShifted |= shifted[w] = mask[w] & shift[w];
+            }
+            if (from.clicks + 1 === maxClicks) anyShifted = 0;
+          }
+          if ((anyKept | anyClicked | anyShifted) === 0) continue;
+          const possible = [anyKept !== 0, anyClicked !== 0, anyShifted !== 0];
           const to = this.successor(from.node, move, items, hold, phase);
           if (live ? this.live.data[to] !== this.epoch : this.directBound(to) > remaining) continue;
 
-          // Having picked up the item, the player is simply standing on its tile.
-          const after = (intents: Uint32Array) => {
-            if (consumed < 0) return intents;
-            const standing = new Uint32Array(words);
-            const intent = hold === 0 ? tile : this.idleIntent;
-            standing[intent >> 5] |= 1 << (intent & 31);
-            return standing;
-          };
           if (t + 1 >= firstGoal && this.isGoal(to)) {
-            let intents: Uint32Array | null = null;
-            let clicks = from.clicks;
-            if (this.problem.goal.settled) {
-              const resting = consumed < 0 ? this.restingIntents(to) : mask;
-              intents = intersect(kept, resting);
-              if (!intents) {
-                intents = from.clicks < maxClicks ? intersect(mask, resting) : null;
-                clicks++;
-              }
-            } else {
-              intents = (any !== 0 ? kept : mask).slice();
-              if (any === 0) clicks++;
-            }
-            if (intents) {
-              const candidate = { ...choice, label: from, intents, ticks: t + 1, clicks };
+            const resting = this.problem.goal.settled && consumed < 0 ? this.restingIntents(to) : null;
+            for (let cost = 0; cost < 3; cost++) {
+              if (!possible[cost]) continue;
+              const intents = resting ? intersect(byCost[cost], resting) : byCost[cost].slice();
+              if (!intents) continue;
+              const candidate = { ...choice, label: from, intents, ticks: t + 1, clicks: from.clicks + cost };
               if (!finish || this.compare(candidate, finish) < 0) finish = candidate;
+              break;
             }
           }
           if (remaining === 0) continue;
 
-          const clicks = any !== 0 ? from.clicks : from.clicks + 1;
-          const intents = after(any !== 0 ? kept : mask);
-          const edge = { ...choice, label: from };
-          const earlier = best?.get(to);
-          if (
-            earlier &&
-            (earlier.clicks < clicks || (earlier.clicks === clicks && isSubset(intents, earlier.intents)))
-          ) {
-            if (next.get(to) !== earlier) continue;
-          }
-          const existing = next.get(to);
-          if (!existing || clicks < existing.clicks) {
-            const label: Label = {
-              node: to,
-              clicks,
-              intents: intents.slice(),
-              predecessors: [edge],
-            };
-            next.set(to, label);
-            best?.set(to, label);
-          } else if (clicks === existing.clicks) {
-            for (let w = 0; w < words; w++) existing.intents[w] |= intents[w];
-            existing.predecessors.push(edge);
+          for (let cost = 0; cost < 3; cost++) {
+            // Nothing is worth two clicks more than another way to the same node: see isUseful.
+            if (!possible[cost] || (cost === 2 && anyKept !== 0)) continue;
+            const clicks = from.clicks + cost;
+            let intents = byCost[cost];
+            if (consumed >= 0) {
+              // Having picked up the item, the player is simply standing on its tile.
+              intents = new Uint32Array(words);
+              const standing = hold === 0 ? tile : this.idleIntent;
+              intents[standing >> 5] |= 1 << (standing & 31);
+            }
+            const labels = next.get(to);
+            if (!this.isUseful(labels, to, clicks, intents)) continue;
+            if (best && !this.isUseful(best.get(to), to, clicks, intents)) continue;
+            const edge = { ...choice, label: from };
+            const existing = labels?.find((label) => label.clicks === clicks);
+            if (existing) {
+              for (let w = 0; w < words; w++) existing.intents[w] |= intents[w];
+              existing.predecessors.push(edge);
+              continue;
+            }
+            const label: Label = { node: to, clicks, intents: intents.slice(), predecessors: [edge] };
+            if (labels) labels.push(label);
+            else next.set(to, [label]);
           }
         }
       }
       if (finish) return finish;
       if (next.size === 0) return null;
-      layer = Array.from(next.values());
+      layer = [];
+      next.forEach((labels, node) => {
+        // A cheaper way here may have turned up after a dearer one.
+        let least = Infinity;
+        for (const label of labels) least = Math.min(least, label.clicks);
+        for (const label of labels) if (label.clicks <= least + 1) layer.push(label);
+        const known = best?.get(node);
+        if (known) known.push(...labels);
+        else best?.set(node, labels);
+      });
     }
     return null;
   }
@@ -980,7 +1031,9 @@ class Search {
         if (consumed >= 0 && intent !== (hold === 0 ? this.tileOf(from.node) : this.idleIntent)) return false;
         this.intentsFor(from.node, candidate, scratch);
         if (!has(scratch, before)) return false;
-        return from.clicks < current.clicks ? before !== this.idleIntent : has(from.intents, before);
+        if (from.clicks === current.clicks) return has(from.intents, before);
+        const cost = has(this.shiftIntents(from.node), before) ? 2 : 1;
+        return before !== this.idleIntent && from.clicks + cost === current.clicks;
       });
       if (!via) throw new Error("Solver invariant broken: label has no matching predecessor");
       if (via.consumed >= 0) intent = arena.count + n + via.consumed;
@@ -993,7 +1046,8 @@ class Search {
    * Choose item tiles that give the quickest solution. First pretend there is an
    * item wherever one is needed; the states on those solutions are the only ones
    * worth visiting with real items. Tiles that steer the player identically from
-   * every place they could be under an NPC are interchangeable for timing.
+   * every place they could be under an NPC are interchangeable for timing. Of those,
+   * use one that NPCs stay off, since clicking an item under an NPC costs more.
    */
   runWithFreeItems(count: number, maxTicks: number): { finish: Finish; items: number[] } | null {
     const { arena } = this.engine;
@@ -1009,10 +1063,22 @@ class Search {
       for (const layer of relaxed.slice(0, -1)) {
         for (const node of layer) if (this.cover.data[node] !== NOT_COVERED) under.add(this.tileOf(node));
       }
+      // How many positions have an NPC on a tile, where clicking an item would cost more.
+      const covered = new Uint32Array(arena.count);
+      const mobStates = new Set<number>();
+      for (const layer of relaxed) for (const node of layer) mobStates.add(this.mobStateOf(node));
+      if (this.problem.npcClickCost !== 1) {
+        mobStates.forEach((mobState) => {
+          const base = mobState * this.engine.n;
+          for (let tile = 0; tile < arena.count; tile++) {
+            if (this.engine.coveredBy(this.mobStates.rows.data, base, tile) !== NOT_COVERED) covered[tile]++;
+          }
+        });
+      }
       const classes = new Map<string, number>();
       const reachOf = (tile: number) => Math.min(...Array.from(under, (from) => arena.dist[from * arena.count + tile]));
       const tiles = Array.from({ length: arena.count }, (_, tile) => tile);
-      if (under.size) tiles.sort((a, b) => reachOf(a) - reachOf(b));
+      if (under.size) tiles.sort((a, b) => covered[a] - covered[b] || reachOf(a) - reachOf(b));
       for (const tile of tiles) {
         const signature = Array.from(under, (from) => (from === tile ? "x" : arena.moveOf[from * arena.count + tile]));
         const key = signature.join();
@@ -1066,11 +1132,6 @@ function intersect(a: Uint32Array, b: Uint32Array): Uint32Array | null {
   return any === 0 ? null : result;
 }
 
-function isSubset(a: Uint32Array, b: Uint32Array): boolean {
-  for (let w = 0; w < a.length; w++) if ((a[w] & ~b[w]) !== 0) return false;
-  return true;
-}
-
 /**
  * Play actions through the plain simulation. Throws if they are not legal. `wander`
  * fixes the random steps of NPCs the player is under, per tick and NPC.
@@ -1083,14 +1144,20 @@ export function replay(problem: Problem, actions: Action[], wander: number[][] =
     problem.items,
     problem.attackEvery,
   );
-  const steps = actions.map((action, t) => ({
-    action,
-    ...(wander[t] && { wander: wander[t] }),
-    ...simulation.step(action, wander[t]),
-  }));
+  const steps = actions.map((action, t) => {
+    // What is under an NPC depends on where it stands when you click.
+    const target = action?.type === "walk" ? action.to : action?.type === "take" ? problem.items?.[action.item] : null;
+    const shift = !!target && simulation.isUnderNpc(target);
+    return {
+      action,
+      ...(shift && { shift }),
+      ...(wander[t] && { wander: wander[t] }),
+      ...simulation.step(action, wander[t]),
+    };
+  });
   return {
     ticks: steps.length,
-    clicks: actions.filter((action) => action !== null).length,
+    clicks: steps.reduce((sum, { action, shift }) => sum + (shift ? problem.npcClickCost ?? 2 : action ? 1 : 0), 0),
     items: problem.items ?? [],
     steps,
   };

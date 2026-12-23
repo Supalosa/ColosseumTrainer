@@ -25,10 +25,10 @@ export function frames(problem: Problem, solution: Solution) {
       items: simulation.itemsLeft().map(toLosPoint),
     };
   };
-  const start = { ...capture(), action: null, via: null };
+  const start = { ...capture(), action: null, via: null, wandered: false, shift: false };
   return [
     start,
-    ...solution.steps.map(({ action, wander }) => {
+    ...solution.steps.map(({ action, wander, shift }) => {
       const { hit } = simulation.step(action, wander);
       const shown =
         action?.type === "walk"
@@ -37,7 +37,7 @@ export function frames(problem: Problem, solution: Solution) {
             ? { ...action, to: items[action.item] }
             : action;
       const via = simulation.passedThrough < 0 ? null : toLosPoint(arena.point(simulation.passedThrough));
-      return { ...capture(hit), action: shown, via, wandered: !!wander };
+      return { ...capture(hit), action: shown, via, wandered: !!wander, shift: !!shift };
     }),
   ];
 }

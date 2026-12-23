@@ -17,3 +17,6 @@ Differences from the original board:
 
 Not supported yet: solving from wave start, letting the solver choose item tiles, and drags under an NPC that is
 not red-x'd.
+
+Clicks on a tile or item that an NPC is standing on count as 2, since they have to be
+shift-clicks. A solve marks them with `2×` on the tick and `shift` on the board.

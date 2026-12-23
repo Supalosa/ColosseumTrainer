@@ -80,6 +80,10 @@ function describe(t) {
   const erased = f.cleared.length - b.cleared.length;
   if (erased > 0) say.push(`Running through erases ${erased} tile${erased > 1 ? "s" : ""}.`);
   f.mobs.forEach((m, i) => {
+    if (f.wandered && covers(b.mobs[i], i, b.player)) {
+      const dx = m.x - b.mobs[i].x, dy = m.y - b.mobs[i].y;
+      say.push(`You were under the ${name(i)}, so it ${dx || dy ? "steps " + (dx > 0 ? "east" : dx < 0 ? "west" : dy > 0 ? "south" : "north") + " at random" : "tries a random step but is blocked"}.`);
+    }
     if (m.x === b.mobs[i].x && m.y === b.mobs[i].y) return;
     const into = f.mobs.findIndex((o, j) => j !== i && Math.max(o.x, m.x) < Math.min(o.x + size(solve.kinds[j]), m.x + size(solve.kinds[i])) && Math.max(o.y - size(solve.kinds[j]), m.y - size(solve.kinds[i])) < Math.min(o.y, m.y));
     if (into >= 0) say.push(`The ${name(i)} steps ${f.mobs[into].x === m.x && f.mobs[into].y === m.y ? "fully onto" : "into"} the ${name(into)}.`);

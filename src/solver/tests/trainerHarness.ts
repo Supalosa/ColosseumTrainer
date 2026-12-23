@@ -1,9 +1,10 @@
 import "../../../test/setupFiles";
 
-import { DelayedAction, Manticore, Mob, Player, Settings, Viewport, World } from "osrs-sdk";
+import { DelayedAction, Manticore, Mob, Player, Random, Settings, Viewport, World } from "osrs-sdk";
 
 import type { LosWaveImport } from "../../content/colosseum/js/LosWaveUrl";
 import { WavesRegion } from "../../content/colosseum/js/WavesRegion";
+import { WANDER } from "../engine";
 import type { Action, MobKind, Snapshot } from "../engine";
 
 const TYPE_BY_KIND: Record<MobKind, number> = {
@@ -70,7 +71,26 @@ export class TrainerHarness {
     });
   }
 
-  step(action: Action): Snapshot {
+  /** Play one tick, optionally loading the dice for the random steps of NPCs the player is under. */
+  step(action: Action, wander?: number[]): Snapshot {
+    if (!wander) return this.play(action);
+    const spies = this.mobs.map((mob, i) => {
+      const original = mob.getNextMovementStep.bind(mob);
+      const [dx, dy] = WANDER[wander[i]];
+      return jest.spyOn(mob, "getNextMovementStep").mockImplementation(() => {
+        const rolls = [dx !== 0 ? 0 : 0.9, dx + dy > 0 ? 0 : 0.9];
+        const dice = jest.spyOn(Random, "get").mockImplementation(() => rolls.shift() ?? 0);
+        const result = original();
+        dice.mockRestore();
+        return result;
+      });
+    });
+    const result = this.play(action);
+    spies.forEach((spy) => spy.mockRestore());
+    return result;
+  }
+
+  private play(action: Action): Snapshot {
     this.attacks = 0;
     this.hit = -1;
     this.player.currentStats.hitpoint = 1e9;

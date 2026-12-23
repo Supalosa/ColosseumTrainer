@@ -271,3 +271,33 @@ test("overlaps a minotaur and a javelin by three tiles without it ever healing",
     for (let tick = 0; tick < 6; tick++) expect(trainer.step(null).mobs[1].delay).toBeGreaterThan(0);
   }
 });
+
+test("dragging under the minotaur stacks it whichever way it steps", () => {
+  const { mobs, player } = problemFromUrls("https://los.colosim.com/?11082.07075.#2055");
+  const walk = (x: number, y: number): Action => ({ type: "walk", to: fromLosPoint({ x, y }) });
+  const attack: Action = { type: "attack", mob: 0 };
+  const actions = [walk(10, 6), null, walk(12, 6), attack, walk(13, 6), attack, null];
+  for (let first = 0; first < 4; first++) {
+    for (let second = 0; second < 4; second++) {
+      const wander: number[][] = [];
+      wander[1] = [0, first];
+      wander[2] = [0, second]; // Only matters after a step east, which leaves the player under it.
+      const problem: Problem = { mobs, player, goal: {}, attackEvery: 5 };
+      const solution = replay(problem, actions, wander);
+      expect(losesNoTicks(solution, 5)).toBe(true);
+      expect(healTicks(problem, solution)).toEqual([]);
+      const trainer = new TrainerHarness(mobs, player, false);
+      solution.steps.forEach(({ action, wander: way, ...expected }) => {
+        expect(trainer.step(action, way)).toEqual(expected);
+      });
+      const end = solution.steps[6];
+      expect(end.mobs[0]).toMatchObject(fromLosPoint({ x: 11, y: 8 }));
+      expect(end.mobs[1]).toMatchObject(fromLosPoint({ x: 11, y: 6 }));
+      // It holds, and the next attack lands on time without a heal.
+      const after = [attack, null].map((action) => trainer.step(action));
+      expect(after[1].hit).toBe(0);
+      expect(after[1].mobs[1]).toMatchObject(fromLosPoint({ x: 11, y: 6 }));
+      expect(after[1].mobs[1].delay).toBeGreaterThan(0);
+    }
+  }
+});

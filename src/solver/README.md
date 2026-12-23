@@ -38,6 +38,9 @@ NPC are part of the NPC state; they are what makes stacking possible.
   every minotaur that is off cooldown can attack you, so it never gets to heal. The
   trainer does not implement the heal itself; it does agree on when the minotaur attacks.
 - `--overlap 1,2,3` asks for NPCs 1 and 2 of the link to share exactly 3 tiles.
+- The search never ends a tick under an NPC that is not held, because it then steps in a
+  random direction. `replay` can still play such routes with the random steps fixed, which
+  is worth trying by hand: dragging under an NPC can beat going round it.
 - Attacks launched at the player are shown in the output but never optimised.
 
 The ground item rule (clicking an item holds the last red-x'd NPC, even if the

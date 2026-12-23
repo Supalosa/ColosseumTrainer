@@ -64,7 +64,7 @@ export type Solution = {
   ticks: number;
   clicks: number;
   items: Point[];
-  steps: (Snapshot & { action: Action })[];
+  steps: (Snapshot & { action: Action; wander?: number[] })[];
 };
 
 export type SolveResult = {
@@ -1071,8 +1071,11 @@ function isSubset(a: Uint32Array, b: Uint32Array): boolean {
   return true;
 }
 
-/** Play actions through the plain simulation. Throws if they are not legal. */
-export function replay(problem: Problem, actions: Action[]): Solution {
+/**
+ * Play actions through the plain simulation. Throws if they are not legal. `wander`
+ * fixes the random steps of NPCs the player is under, per tick and NPC.
+ */
+export function replay(problem: Problem, actions: Action[], wander: number[][] = []): Solution {
   const simulation = new Simulation(
     problem.mobs,
     problem.player,
@@ -1080,7 +1083,11 @@ export function replay(problem: Problem, actions: Action[]): Solution {
     problem.items,
     problem.attackEvery,
   );
-  const steps = actions.map((action) => ({ action, ...simulation.step(action) }));
+  const steps = actions.map((action, t) => ({
+    action,
+    ...(wander[t] && { wander: wander[t] }),
+    ...simulation.step(action, wander[t]),
+  }));
   return {
     ticks: steps.length,
     clicks: actions.filter((action) => action !== null).length,

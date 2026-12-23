@@ -31,7 +31,7 @@ describe("solver engine matches the trainer", () => {
   });
 
   test("random play stays in lockstep", () => {
-    const seen = { ticks: 0, attacks: 0, redX: 0, hits: 0, stacked: 0 };
+    const seen = { ticks: 0, attacks: 0, redX: 0, hits: 0, wandered: 0, stacked: 0 };
     for (let seed = FIRST_SEED; seed <= LAST_SEED; seed++) {
       const next = mulberry32(seed);
       const spawning = next(2) === 0;
@@ -66,8 +66,10 @@ describe("solver engine matches the trainer", () => {
       for (let tick = 0; tick < 40; tick++) {
         let action: Action = null;
         const under = specs.map((_, i) => i).filter(isUnder);
-        if (under.length > 1) break; // Someone will move randomly.
-        if (under.length === 1) {
+        // Under an NPC, either hold it or let it step in a random but known direction.
+        const wander = under.length > 1 || (under.length === 1 && next(3) === 0) ? specs.map(() => next(4)) : undefined;
+        if (wander) seen.wandered++;
+        if (under.length === 1 && !wander) {
           action = { type: "attack", mob: under[0] };
           seen.redX++;
         } else if (next(3) === 0) {
@@ -78,8 +80,8 @@ describe("solver engine matches the trainer", () => {
           // Mostly run at NPCs, since clipping is the subtle part.
           else action = { type: "walk", to: arena.point(ours.mobs[mob] & 0x3ff) };
         }
-        const expected = trainer.step(action);
-        const actual = ours.step(action);
+        const expected = trainer.step(action, wander);
+        const actual = ours.step(action, wander);
         expect({ seed, tick, ...actual }).toEqual({ seed, tick, ...expected });
         seen.ticks++;
         seen.attacks += actual.attacks;
@@ -92,6 +94,7 @@ describe("solver engine matches the trainer", () => {
     // Guard against the test silently not exercising the interesting cases.
     expect(seen.ticks).toBeGreaterThan(500);
     expect(seen.attacks).toBeGreaterThan(50);
+    expect(seen.wandered).toBeGreaterThan(20);
     expect(seen.hits).toBeGreaterThan(50);
     expect(seen.redX).toBeGreaterThan(10);
     expect(seen.stacked).toBeGreaterThan(10);

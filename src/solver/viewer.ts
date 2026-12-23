@@ -30,8 +30,8 @@ function frames(problem: Problem, solution: Solution) {
   const start = { ...capture(), action: null, via: null };
   return [
     start,
-    ...solution.steps.map(({ action }) => {
-      const { hit } = simulation.step(action);
+    ...solution.steps.map(({ action, wander }) => {
+      const { hit } = simulation.step(action, wander);
       const shown =
         action?.type === "walk"
           ? { ...action, to: toLosPoint(action.to) }
@@ -39,7 +39,7 @@ function frames(problem: Problem, solution: Solution) {
             ? { ...action, to: items[action.item] }
             : action;
       const via = simulation.passedThrough < 0 ? null : toLosPoint(arena.point(simulation.passedThrough));
-      return { ...capture(hit), action: shown, via };
+      return { ...capture(hit), action: shown, via, wandered: !!wander };
     }),
   ];
 }

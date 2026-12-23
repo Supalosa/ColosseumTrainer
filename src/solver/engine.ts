@@ -58,6 +58,15 @@ export const mobCharged = (mob: number) => (mob & CHARGED) !== 0;
 export const NOT_COVERED = -1;
 export const MULTIPLE = -2;
 
+export const HELD = -1;
+/** East, west, south, north: equally likely steps for an NPC the player is under. */
+export const WANDER = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+
 export class Engine {
   readonly arena: Arena = getArena();
   readonly n: number;
@@ -69,6 +78,12 @@ export class Engine {
   private readonly los: Uint8Array[];
   private readonly playerLos: Uint8Array;
   private readonly flags = new Uint8Array(GRID * GRID);
+  /**
+   * Which way an NPC steps while the player is under it without holding it: an
+   * index into WANDER. The game picks one at random; HELD (the default) keeps it
+   * in place, as a red-x does.
+   */
+  readonly wander: Int8Array;
 
   constructor(
     readonly kinds: MobKind[],
@@ -78,6 +93,7 @@ export class Engine {
   ) {
     this.tracked = Uint8Array.from(kinds, (kind) => (tracksAttacks(kind) ? 1 : 0));
     this.n = kinds.length;
+    this.wander = new Int8Array(kinds.length).fill(HELD);
     this.size = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].size);
     this.range = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].range);
     this.speed = Uint8Array.from(kinds, (kind) => MOB_STATS[kind].speed);
@@ -156,8 +172,13 @@ export class Engine {
       const delay = (mob >> DELAY_SHIFT) & 15;
       let next = delay > 0 ? mob - (1 << DELAY_SHIFT) : mob;
       const canSee = (mob & SPAWNING) === 0 && this.hasLos(i, mob & TILE_MASK, player);
-      if (!canSee && !this.covers(i, mob, player)) {
-        next = (next & ~TILE_MASK) | this.moveMob(i, mob & TILE_MASK, player);
+      if (!canSee) {
+        const tile = mob & TILE_MASK;
+        if (!this.covers(i, mob, player)) next = (next & ~TILE_MASK) | this.moveTowards(i, tile, player);
+        else if (this.wander[i] !== HELD) {
+          const [dx, dy] = WANDER[this.wander[i]];
+          next = (next & ~TILE_MASK) | this.moveMob(i, tile, dx, dy);
+        }
       }
       dst[i] = next;
     }
@@ -283,9 +304,8 @@ export class Engine {
     return this.playerLos[index] === 2;
   }
 
-  /** Port of Mob.movementStep. Moves the NPC's clip flags and returns its new tile. */
-  private moveMob(i: number, tile: number, player: number): number {
-    const { arena, flags } = this;
+  private moveTowards(i: number, tile: number, player: number): number {
+    const { arena } = this;
     const s = this.size[i];
     const x = arena.x[tile];
     const y = arena.y[tile];
@@ -295,7 +315,15 @@ export class Engine {
     let dy = Math.sign(py - y);
     // Never step diagonally onto the player: this is what allows corner safespots.
     if (px >= x + dx && px < x + dx + s && py <= y + dy && py > y + dy - s) dy = 0;
+    return this.moveMob(i, tile, dx, dy);
+  }
 
+  /** Port of Mob.movementStep. Moves the NPC's clip flags and returns its new tile. */
+  private moveMob(i: number, tile: number, dx: number, dy: number): number {
+    const { arena } = this;
+    const s = this.size[i];
+    const x = arena.x[tile];
+    const y = arena.y[tile];
     this.fill(i, tile, 0);
     let nx = x;
     let ny = y;
@@ -403,7 +431,11 @@ export class Simulation {
     this.items = items.map((item) => this.engine.arena.tile(item));
   }
 
-  step(action: Action): Snapshot {
+  /**
+   * Play one tick. Being under an NPC that is not held throws, since it steps at
+   * random, unless `wander` says which way (an index into WANDER) each NPC would go.
+   */
+  step(action: Action, wander?: number[]): Snapshot {
     const { engine } = this;
     const { arena } = engine;
     if (action) {
@@ -421,7 +453,9 @@ export class Simulation {
     }
 
     const covered = engine.coveredBy(this.mobs, 0, this.player);
-    if (covered !== NOT_COVERED && !(this.active && covered === this.held)) {
+    engine.wander.fill(HELD);
+    if (wander) wander.forEach((way, i) => (engine.wander[i] = this.active && i === this.held ? HELD : way));
+    else if (covered !== NOT_COVERED && !(this.active && covered === this.held)) {
       throw new Error("Player is under an NPC that will move randomly");
     }
     const attacks = engine.stepMobs(this.mobs, 0, this.player, this.scratch);

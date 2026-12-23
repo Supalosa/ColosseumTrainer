@@ -15,6 +15,11 @@ export type Goal = {
   maxLos?: number;
   /** The player has stopped and no NPC moves again without further input. */
   settled?: boolean;
+  /**
+   * With `attackEvery`: attacking some NPC straight after the end lands the next
+   * attack on time, and no NPC moves before it does.
+   */
+  keepsAttacking?: boolean;
 };
 
 export type Problem = {
@@ -37,6 +42,11 @@ export type Problem = {
   maxClicks?: number;
   /** Player weapon range, which decides where an attack-click stops running. */
   playerRange?: number;
+  /**
+   * Zero tick loss with a weapon of this speed: the player attacks some NPC within
+   * this many ticks of the start, then again exactly this often until the end.
+   */
+  attackEvery?: number;
   timeLimitMs?: number;
   maxNodes?: number;
 };
@@ -142,9 +152,11 @@ type Label = {
  */
 type Edge = Choice & { label: Label };
 type Finish = Edge & { intents: Uint32Array; ticks: number; clicks: number };
-type Choice = { move: number; items: number; hold: number; consumed: number };
+type Choice = { move: number; items: number; hold: number; phase: number; consumed: number };
 
 const MAX_ITEMS = 8;
+const MAX_WEAPON_SPEED = 7;
+const INVALID = -1;
 
 /**
  * Exact search over a fixed NPC line-up.
@@ -158,6 +170,10 @@ const MAX_ITEMS = 8;
  * The hold is 0 for none, 1+i while NPC i is the last one red-x'd, or 1+n+i when
  * the player is also resting on a picked up item, which keeps the red-x active. It is dropped as soon as it
  * can no longer matter.
+ *
+ * With `attackEvery` a node also holds the attack phase: 1..speed is the number of
+ * ticks until the next attack is due, and speed+1..2*speed the same for the first
+ * attack, which may also come early. Zero means attacks are not constrained.
  */
 class Search {
   readonly engine: Engine;
@@ -192,7 +208,9 @@ class Search {
   private readonly choiceMove: number[] = [];
   private readonly choiceItems: number[] = [];
   private readonly choiceHold: number[] = [];
+  private readonly choicePhase: number[] = [];
   private choiceCount = 0;
+  private readonly weaponSpeed: number;
   private readonly deadline: number;
   private readonly maxNodes: number;
 
@@ -206,6 +224,9 @@ class Search {
       problem.playerRange ?? 1,
       false,
     );
+    this.weaponSpeed = problem.attackEvery ?? 0;
+    if (this.weaponSpeed > MAX_WEAPON_SPEED)
+      throw new Error(`Weapon speeds above ${MAX_WEAPON_SPEED} are not supported`);
     const { arena, n } = this.engine;
     this.mobStates = new InternTable(Math.max(1, n));
     this.scratch = new Int32Array(Math.max(1, n));
@@ -245,13 +266,19 @@ class Search {
     );
     const start = this.scratch;
     start.set(this.engine.encode(problem.mobs));
-    this.root = this.internNode(this.mobStates.intern(start), arena.tile(problem.player), 0, 0);
+    this.root = this.internNode(this.mobStates.intern(start), arena.tile(problem.player), 0, 0, this.firstPhase);
   }
 
   setItems(items: number[]) {
     if (items.length > MAX_ITEMS) throw new Error(`At most ${MAX_ITEMS} items are supported`);
     this.items = items;
-    this.root = this.internNode(this.mobStateOf(this.root), this.tileOf(this.root), (1 << items.length) - 1, 0);
+    this.root = this.internNode(
+      this.mobStateOf(this.root),
+      this.tileOf(this.root),
+      (1 << items.length) - 1,
+      0,
+      this.firstPhase,
+    );
   }
 
   private mobStateOf(node: number) {
@@ -264,7 +291,21 @@ class Search {
     return (this.nodes.rows.data[node * 2 + 1] >> 10) & 0xff;
   }
   private holdOf(node: number) {
-    return this.nodes.rows.data[node * 2 + 1] >> 18;
+    return (this.nodes.rows.data[node * 2 + 1] >> 18) & 0xff;
+  }
+  private phaseOf(node: number) {
+    return this.nodes.rows.data[node * 2 + 1] >> 26;
+  }
+  private get firstPhase() {
+    return this.weaponSpeed * 2;
+  }
+  /** Attack phase after a tick with or without an attack click in range, or INVALID if an attack is missed. */
+  private nextPhase(phase: number, inRange: boolean): number {
+    const speed = this.weaponSpeed;
+    if (phase === 0) return 0;
+    const ready = phase === 1 || phase > speed;
+    if (ready && inRange) return speed;
+    return phase === 1 || phase === speed + 1 ? INVALID : phase - 1;
   }
   /** Intent bit for a player who picked up an item and stopped, red-x still held. */
   private get idleIntent() {
@@ -311,9 +352,9 @@ class Search {
     return this.tileOf(this.root);
   }
 
-  private internNode(mobs: number, tile: number, items: number, hold: number): number {
+  private internNode(mobs: number, tile: number, items: number, hold: number, phase: number): number {
     this.key[0] = mobs;
-    this.key[1] = tile | (items << 10) | (hold << 18);
+    this.key[1] = tile | (items << 10) | (hold << 18) | (phase << 26);
     const before = this.nodes.length;
     const node = this.nodes.intern(this.key);
     if (node === before) {
@@ -467,7 +508,7 @@ class Search {
   }
 
   /** Node after taking a move out of an expanded node, accounting for erased clip flags. */
-  private successor(node: number, move: number, items: number, hold: number): number {
+  private successor(node: number, move: number, items: number, hold: number, phase: number): number {
     const { engine } = this;
     const tile = this.tileOf(node);
     const { mid, to } = engine.arena.moves[tile][move];
@@ -478,7 +519,11 @@ class Search {
       const midChanged = mid >= 0 && engine.punch(this.punched, mid);
       if (engine.punch(this.punched, to) || midChanged) mobs = this.mobStates.intern(this.punched);
     }
-    return this.internNode(mobs, to, items, hold);
+    return this.internNode(mobs, to, items, hold, phase);
+  }
+
+  private choiceSuccessor(node: number, c: number): number {
+    return this.successor(node, this.choiceMove[c], this.choiceItems[c], this.choiceHold[c], this.choicePhase[c]);
   }
 
   /** List the distinct outcomes available from an expanded node in the choice arrays; returns how many. */
@@ -489,17 +534,18 @@ class Search {
     const left = this.itemsOf(node);
     const hold = this.holdOf(node);
     const held = hold === 0 ? -1 : (hold - 1) % n;
+    const idlePhase = this.nextPhase(this.phaseOf(node), false);
     this.choiceCount = 0;
     if (cover === MULTIPLE) return 0; // Only one NPC can be held; the others wander.
     if (cover === NOT_COVERED || this.itemsAnywhere) {
       // Walking off cancels the red-x, but an item click can still bring it back.
       const kept = left && held >= 0 ? held + 1 : 0;
-      for (let k = 0; k < arena.moves[tile].length; k++) this.addChoice(k, left, kept);
-      if (this.itemsAnywhere) return this.choiceCount;
+      for (let k = 0; k < arena.moves[tile].length; k++) this.addChoice(k, left, kept, idlePhase);
+      if (this.itemsAnywhere && !this.weaponSpeed) return this.choiceCount;
     }
     // Without items left, attacking off an NPC is just another way to move.
-    if (cover !== NOT_COVERED) this.addChoice(this.chase(node, cover), left, left ? cover + 1 : 0);
-    else if (left) for (let i = 0; i < n; i++) this.addChoice(this.chase(node, i), left, i + 1);
+    if (cover !== NOT_COVERED) this.addAttack(node, cover);
+    else if (left || this.weaponSpeed) for (let i = 0; i < n; i++) this.addAttack(node, i);
 
     if (cover !== NOT_COVERED && cover !== held) return this.choiceCount;
     const stay = arena.moveOf[tile * arena.count + tile];
@@ -507,12 +553,12 @@ class Search {
       if ((left & (1 << j)) === 0) continue;
       if (this.items[j] === tile) {
         const after = left & ~(1 << j);
-        this.addChoice(stay, after, this.idleHold(held, after, cover));
+        this.addChoice(stay, after, this.idleHold(held, after, cover), idlePhase);
       } else if (held >= 0) {
-        this.addChoice(arena.moveOf[tile * arena.count + this.items[j]], left, held + 1);
+        this.addChoice(arena.moveOf[tile * arena.count + this.items[j]], left, held + 1, idlePhase);
       }
     }
-    if (hold > n) this.addChoice(stay, left, this.idleHold(held, left, cover));
+    if (hold > n) this.addChoice(stay, left, this.idleHold(held, left, cover), idlePhase);
     return this.choiceCount;
   }
 
@@ -520,13 +566,31 @@ class Search {
     return held >= 0 && (items !== 0 || cover === held) ? 1 + this.engine.n + held : 0;
   }
 
-  private addChoice(move: number, items: number, hold: number) {
-    const { choiceMove, choiceItems, choiceHold } = this;
+  private addAttack(node: number, mob: number) {
+    const left = this.itemsOf(node);
+    const move = this.chase(node, mob);
+    this.addChoice(move, left, left ? mob + 1 : 0, this.attackPhase(node, mob, move));
+  }
+
+  /** Attack phase after spending a tick attacking an NPC, which moves the player along `move`. */
+  private attackPhase(node: number, mob: number, move: number): number {
+    const phase = this.phaseOf(node);
+    if (phase === 0) return 0;
+    const state = this.mobStates.rows.data[this.nextMobs.data[node] * this.engine.n + mob];
+    const { to } = this.engine.arena.moves[this.tileOf(node)][move];
+    return this.nextPhase(phase, this.engine.canHit(mob, state, to));
+  }
+
+  private addChoice(move: number, items: number, hold: number, phase: number) {
+    if (phase === INVALID) return;
+    const { choiceMove, choiceItems, choiceHold, choicePhase } = this;
     for (let c = 0; c < this.choiceCount; c++) {
-      if (choiceHold[c] === hold && choiceMove[c] === move && choiceItems[c] === items) return;
+      if (choiceHold[c] !== hold || choicePhase[c] !== phase) continue;
+      if (choiceMove[c] === move && choiceItems[c] === items) return;
     }
     choiceMove[this.choiceCount] = move;
     choiceItems[this.choiceCount] = items;
+    choicePhase[this.choiceCount] = phase;
     choiceHold[this.choiceCount++] = hold;
   }
 
@@ -567,7 +631,32 @@ class Search {
         if (mobTile(before) !== mobTile(after)) return false;
       }
     }
-    return true;
+    return !goal.keepsAttacking || this.keepsAttacking(node);
+  }
+
+  private keepsAttacking(goal: number): boolean {
+    const { n } = this.engine;
+    if (!this.weaponSpeed) return true;
+    for (let i = 0; i < n; i++) {
+      let node = goal;
+      for (;;) {
+        this.expand(node);
+        const cover = this.cover.data[node];
+        if (cover !== NOT_COVERED && cover !== i) break;
+        const mobs = this.mobStates.rows.data;
+        const before = this.mobStateOf(node) * n;
+        const after = this.nextMobs.data[node] * n;
+        let still = true;
+        for (let k = 0; k < n; k++) still = still && mobTile(mobs[before + k]) === mobTile(mobs[after + k]);
+        if (!still) break;
+        const move = this.chase(node, i);
+        const phase = this.attackPhase(node, i, move);
+        if (phase === INVALID) break;
+        if (phase === this.weaponSpeed) return true;
+        node = this.successor(node, move, this.itemsOf(node), 0, phase);
+      }
+    }
+    return false;
   }
 
   /**
@@ -595,7 +684,7 @@ class Search {
         for (let c = this.choose(node) - 1; c >= 0; c--) {
           const move = this.choiceMove[c];
           if (this.playerBound[options[move].to] > remaining) continue;
-          const to = this.successor(node, move, this.choiceItems[c], this.choiceHold[c]);
+          const to = this.choiceSuccessor(node, c);
           if (within && !within[t + 1].has(this.positionKey(to))) continue;
           if (this.stamp.data[to] === epoch || this.directBound(to) > remaining) continue;
           this.stamp.data[to] = epoch;
@@ -621,8 +710,7 @@ class Search {
         for (let c = this.choose(node) - 1; c >= 0; c--) {
           const move = this.choiceMove[c];
           if (!liveTiles[options[move].to]) continue;
-          if (this.live.data[this.successor(node, move, this.choiceItems[c], this.choiceHold[c])] === this.epoch)
-            return true;
+          if (this.live.data[this.choiceSuccessor(node, c)] === this.epoch) return true;
         }
         return false;
       });
@@ -695,7 +783,7 @@ class Search {
         const tile = this.tileOf(from.node);
 
         for (const choice of this.choices(from.node)) {
-          const { move, items, hold, consumed } = choice;
+          const { move, items, hold, phase, consumed } = choice;
           if (this.playerBound[arena.moves[tile][move].to] > remaining) continue;
           this.intentsFor(from.node, choice, mask);
           let any = 0;
@@ -703,7 +791,7 @@ class Search {
           // Being idle is a state to remain in, not something to click.
           mask[this.idleIntent >> 5] &= ~(1 << (this.idleIntent & 31));
           if (any === 0 && (from.clicks >= maxClicks || mask.every((word) => word === 0))) continue;
-          const to = this.successor(from.node, move, items, hold);
+          const to = this.successor(from.node, move, items, hold, phase);
           if (live ? this.live.data[to] !== this.epoch : this.directBound(to) > remaining) continue;
 
           // Having picked up the item, the player is simply standing on its tile.
@@ -773,12 +861,12 @@ class Search {
     return Array.from({ length: this.choose(node) }, (_, c) => {
       const items = this.choiceItems[c];
       const consumed = items === left ? -1 : 31 - Math.clz32(left & ~items);
-      return { move: this.choiceMove[c], items, hold: this.choiceHold[c], consumed };
+      return { move: this.choiceMove[c], items, hold: this.choiceHold[c], phase: this.choicePhase[c], consumed };
     });
   }
 
   /** Fill `out` with every intent that produces this outcome from an expanded node. */
-  private intentsFor(node: number, { move, items, hold, consumed }: Choice, out: Uint32Array) {
+  private intentsFor(node: number, { move, items, hold, phase, consumed }: Choice, out: Uint32Array) {
     const { arena, n } = this.engine;
     const tile = this.tileOf(node);
     const cover = this.cover.data[node];
@@ -790,12 +878,14 @@ class Search {
       add(arena.count + n + consumed);
       return;
     }
-    if (cover === NOT_COVERED && hold === (items ? held + 1 : 0)) out.set(this.masksFrom(tile)[move]);
+    const idle = phase === this.nextPhase(this.phaseOf(node), false);
+    if (idle && cover === NOT_COVERED && hold === (items ? held + 1 : 0)) out.set(this.masksFrom(tile)[move]);
     for (let i = 0; i < n; i++) {
       if (cover !== NOT_COVERED && cover !== i) continue;
-      if (hold === (items ? i + 1 : 0) && this.chase(node, i) === move) add(arena.count + i);
+      if (hold !== (items ? i + 1 : 0) || this.chase(node, i) !== move) continue;
+      if (phase === this.attackPhase(node, i, move)) add(arena.count + i);
     }
-    if (cover !== NOT_COVERED && cover !== held) return;
+    if (!idle || (cover !== NOT_COVERED && cover !== held)) return;
     if (hold === held + 1) {
       for (let j = 0; j < this.items.length; j++) {
         if ((items & (1 << j)) === 0 || this.items[j] === tile) continue;
@@ -929,7 +1019,13 @@ function isSubset(a: Uint32Array, b: Uint32Array): boolean {
 
 /** Play actions through the plain simulation. Throws if they are not legal. */
 export function replay(problem: Problem, actions: Action[]): Solution {
-  const simulation = new Simulation(problem.mobs, problem.player, problem.playerRange, problem.items);
+  const simulation = new Simulation(
+    problem.mobs,
+    problem.player,
+    problem.playerRange,
+    problem.items,
+    problem.attackEvery,
+  );
   const steps = actions.map((action) => ({ action, ...simulation.step(action) }));
   return {
     ticks: steps.length,
@@ -937,6 +1033,20 @@ export function replay(problem: Problem, actions: Action[]): Solution {
     items: problem.items ?? [],
     steps,
   };
+}
+
+/** Whether the player attacked within `speed` ticks of the start and exactly that often afterwards. */
+export function losesNoTicks({ steps }: Solution, speed: number): boolean {
+  let due = speed;
+  let first = true;
+  for (let tick = 1; tick <= steps.length; tick++) {
+    const hit = steps[tick - 1].hit >= 0;
+    if (hit ? !first && tick !== due : tick === due) return false;
+    if (!hit) continue;
+    first = false;
+    due = tick + speed;
+  }
+  return true;
 }
 
 export function solve(problem: Problem): SolveResult {
@@ -958,6 +1068,9 @@ export function solve(problem: Problem): SolveResult {
     if (best && solution) {
       for (const criterion of order) {
         if (solution[criterion] !== best[criterion]) throw new Error(`Solver invariant broken: ${criterion} mismatch`);
+      }
+      if (problem.attackEvery && !losesNoTicks(solution, problem.attackEvery)) {
+        throw new Error("Solver invariant broken: missed an attack");
       }
     }
     const { nodeCount: nodes, mobStateCount: mobStates, expansions } = search;

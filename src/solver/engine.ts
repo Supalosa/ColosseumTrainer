@@ -237,13 +237,7 @@ export class Engine {
     const row = player * count;
     const anchor = mob & TILE_MASK;
     const s = this.size[i];
-    if (!this.covers(i, mob, player)) {
-      const near = gridIndex(
-        Math.max(x[anchor], Math.min(x[anchor] + s - 1, x[player])),
-        Math.max(y[anchor] - s + 1, Math.min(y[anchor], y[player])),
-      );
-      if (this.playerHasLos(player, idAt[near])) return moveOf[row + player];
-    }
+    if (this.canHit(i, mob, player)) return moveOf[row + player];
     let best = -1;
     let bestRank = 0xffff;
     for (let k = 0; k < s; k++) {
@@ -258,6 +252,19 @@ export class Engine {
       }
     }
     return moveOf[row + (best < 0 ? player : best)];
+  }
+
+  /** Whether a player on this tile is in range to attack NPC i. Never true underneath it. */
+  canHit(i: number, mob: number, player: number): boolean {
+    if (this.covers(i, mob, player)) return false;
+    const { x, y, idAt } = this.arena;
+    const anchor = mob & TILE_MASK;
+    const s = this.size[i];
+    const near = gridIndex(
+      Math.max(x[anchor], Math.min(x[anchor] + s - 1, x[player])),
+      Math.max(y[anchor] - s + 1, Math.min(y[anchor], y[player])),
+    );
+    return this.playerHasLos(player, idAt[near]);
   }
 
   private playerHasLos(player: number, target: number): boolean {
@@ -350,6 +357,8 @@ export type Snapshot = {
   player: Point;
   mobs: (Point & { delay: number; charged: boolean; los: boolean })[];
   attacks: number;
+  /** NPC the player attacked this tick, or -1. */
+  hit: number;
 };
 
 /** Straightforward one-state wrapper around the engine, for replays and tests. */
@@ -362,13 +371,20 @@ export class Simulation {
   private active = false;
   private chasing = false;
   private seeking = -1;
+  private cooldown = 0;
   private readonly items: number[];
   /** Tile the player ran over on the last tick without stopping, or -1. */
   passedThrough = -1;
   private destination: number;
   private scratch: Int32Array;
 
-  constructor(specs: MobSpec[], player: Point, playerRange = 1, items: Point[] = []) {
+  constructor(
+    specs: MobSpec[],
+    player: Point,
+    playerRange = 1,
+    items: Point[] = [],
+    private readonly weaponSpeed = 5,
+  ) {
     this.engine = new Engine(
       specs.map((spec) => spec.kind),
       playerRange,
@@ -422,7 +438,11 @@ export class Simulation {
       engine.punch(this.mobs, to);
       this.player = to;
     }
-    return this.snapshot(attacks);
+    // The player attacks after moving, so arriving in range is enough.
+    if (this.cooldown > 0) this.cooldown--;
+    const hits = this.chasing && this.cooldown === 0 && engine.canHit(this.held, this.mobs[this.held], this.player);
+    if (hits) this.cooldown = this.weaponSpeed;
+    return this.snapshot(attacks, hits ? this.held : -1);
   }
 
   /** NPC tiles whose clip flags the player has erased. */
@@ -441,7 +461,7 @@ export class Simulation {
     return this.items.filter((item) => item >= 0).map((item) => this.engine.arena.point(item));
   }
 
-  snapshot(attacks = 0): Snapshot {
+  snapshot(attacks = 0, hit = -1): Snapshot {
     return {
       player: this.engine.arena.point(this.player),
       mobs: Array.from(this.mobs, (mob, i) => ({
@@ -451,6 +471,7 @@ export class Simulation {
         los: this.engine.hasLos(i, mobTile(mob), this.player),
       })),
       attacks,
+      hit,
     };
   }
 }

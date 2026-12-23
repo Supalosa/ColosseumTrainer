@@ -31,7 +31,7 @@ describe("solver engine matches the trainer", () => {
   });
 
   test("random play stays in lockstep", () => {
-    const seen = { ticks: 0, attacks: 0, redX: 0, stacked: 0 };
+    const seen = { ticks: 0, attacks: 0, redX: 0, hits: 0, stacked: 0 };
     for (let seed = FIRST_SEED; seed <= LAST_SEED; seed++) {
       const next = mulberry32(seed);
       const spawning = next(2) === 0;
@@ -83,6 +83,7 @@ describe("solver engine matches the trainer", () => {
         expect({ seed, tick, ...actual }).toEqual({ seed, tick, ...expected });
         seen.ticks++;
         seen.attacks += actual.attacks;
+        if (actual.hit >= 0) seen.hits++;
         for (let i = 0; i < count; i++) {
           for (let j = 0; j < i; j++) if (ours.engine.covers(i, ours.mobs[i], ours.mobs[j] & 0x3ff)) seen.stacked++;
         }
@@ -91,6 +92,7 @@ describe("solver engine matches the trainer", () => {
     // Guard against the test silently not exercising the interesting cases.
     expect(seen.ticks).toBeGreaterThan(500);
     expect(seen.attacks).toBeGreaterThan(50);
+    expect(seen.hits).toBeGreaterThan(50);
     expect(seen.redX).toBeGreaterThan(10);
     expect(seen.stacked).toBeGreaterThan(10);
   });

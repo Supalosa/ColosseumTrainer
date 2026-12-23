@@ -17,6 +17,7 @@ const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --items x,y;x,y              ground items available for red-x (link coordinates)
   --free-items N               let the solver place N ground items
   --settled                    end state must hold without further input
+  --no-tick-loss N             attack an NPC every N ticks (first within N), e.g. 5
   --range N                    weapon range for attack-clicks (default 1)
   --html FILE                  also write an animated replay of the solve
   --time N                     time limit in seconds (default 30)`;
@@ -53,6 +54,8 @@ function main(argv: string[]) {
   problem.minimise = options.min?.split(",") as Criterion[] | undefined;
   problem.maxTicks = number("max-ticks");
   problem.maxClicks = number("max-clicks");
+  problem.attackEvery = number("no-tick-loss");
+  problem.goal.keepsAttacking = problem.attackEvery !== undefined;
   problem.playerRange = number("range");
   const seconds = number("time");
   if (seconds !== undefined) problem.timeLimitMs = seconds * 1000;
@@ -82,7 +85,8 @@ function main(argv: string[]) {
     const mobs = step.mobs.map((mob, m) => `${kinds[m]}${show(mob)}${mob.los ? "*" : ""}`).join(" ");
     console.log(
       `${String(i + 1).padStart(4)} ${(action ? String(clicks) : "").padStart(6)}  ${input.padEnd(22)} player${show(step.player).padEnd(8)} ${mobs}` +
-        (step.attacks ? `  [${step.attacks} attack${step.attacks > 1 ? "s" : ""}]` : ""),
+        (step.attacks ? `  [${step.attacks} attack${step.attacks > 1 ? "s" : ""}]` : "") +
+        (step.hit >= 0 ? `  you hit ${kinds[step.hit]} #${step.hit + 1}` : ""),
     );
   });
   if (options.html) {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Colosseum wave solves</title>
-<meta name="claude:search" content="Animated tick-by-tick replay of Old School RuneScape Fortis Colosseum stacking solves. Play, step or scrub through each solve on a sand-coloured tile board showing the player, NPCs, clicks, red-x holds, erased tiles and ground items. Also known as a wave solver viewer or stack replay.">
+<meta name="claude:search" content="Animated tick-by-tick replay of Old School RuneScape Fortis Colosseum stacking solves. Play, step or scrub through each solve on a sand-coloured tile board showing the player, NPCs, clicks, hits, red-x holds, erased tiles and ground items. Also known as a wave solver viewer or stack replay.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#efd3a0,#24130e);--ink:light-dark(#2b140c,#fbe9cb);--soft:light-dark(#6b4327,#d3ab80);--deep:light-dark(#7c2214,#c8452c);--on:#fff6e6;--line:light-dark(#cfa568,#523023)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -15,6 +15,7 @@ h1{font:700 clamp(28px,5vw,40px)/1.05 "Alegreya",Georgia,serif;margin:0 0 14px}
 button,select{font:inherit;min-height:44px;border:2px solid var(--deep);background:none;color:var(--ink);border-radius:6px;padding:6px 14px;cursor:pointer}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 button[aria-pressed=true],#play{background:var(--deep);color:var(--on)}
+#pick{width:100%;max-width:460px;font-weight:700}
 #tabs,#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 #board{display:block;width:100%;margin:14px 0;border-radius:6px}
 #now{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;font-size:20px;font-weight:700}
@@ -23,6 +24,7 @@ button[aria-pressed=true],#play{background:var(--deep);color:var(--on)}
 #ticks button{flex:1;padding:0;border-width:1px;border-color:var(--line);font-size:14px;line-height:1.1}
 #ticks button[aria-current=true]{background:var(--ink);color:var(--bg)}
 #ticks i{display:block;height:14px;font:700 15px/14px system-ui}
+#ticks .hit{border:2px solid #d8301c}
 #ticks .walk{color:#b98300}#ticks .red{color:#d8301c}
 #key{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 20px;margin:22px 0 0;padding:14px 0 0;border-top:1px solid var(--line);list-style:none;color:var(--soft)}
 #key li{display:flex;gap:8px;align-items:flex-start}
@@ -33,7 +35,7 @@ button[aria-pressed=true],#play{background:var(--deep);color:var(--on)}
 <body>
 <main>
 <h1>Colosseum wave solves</h1>
-<div id="tabs" role="group" aria-label="Solve"></div>
+<div id="tabs"><label for="pick">Solve</label><select id="pick"></select></div>
 <canvas id="board" role="img" aria-label="Animated tile board"></canvas>
 <div id="now" aria-live="off"><span id="tick"></span><span id="clicks"></span></div>
 <p id="say"></p>
@@ -82,6 +84,7 @@ function describe(t) {
     const into = f.mobs.findIndex((o, j) => j !== i && Math.max(o.x, m.x) < Math.min(o.x + size(solve.kinds[j]), m.x + size(solve.kinds[i])) && Math.max(o.y - size(solve.kinds[j]), m.y - size(solve.kinds[i])) < Math.min(o.y, m.y));
     if (into >= 0) say.push(`The ${name(i)} steps ${f.mobs[into].x === m.x && f.mobs[into].y === m.y ? "fully onto" : "into"} the ${name(into)}.`);
   });
+  if (f.hit >= 0) say.push(`You hit the ${name(f.hit)}.${solve.every ? ` Next hit is due on tick ${t + solve.every}.` : ""}`);
   if (t === solve.frames.length - 1) say.push("Done.");
   return say.join(" ");
 }
@@ -107,6 +110,12 @@ function person(c, x, y, r) {
 function bag(c, x, y, r) {
   c.fillStyle = "#e0301e"; c.strokeStyle = "#1d0d08"; c.lineWidth = Math.max(1.5, r / 5);
   c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.fill(); c.stroke();
+}
+
+function splat(c, x, y, r) {
+  c.beginPath();
+  for (let k = 0; k < 16; k++) { const q = (k * Math.PI) / 8, d = k % 2 ? r * 0.6 : r; c.lineTo(x + Math.cos(q) * d, y + Math.sin(q) * d); }
+  c.closePath(); c.fillStyle = "#c01414"; c.strokeStyle = "#fff"; c.lineWidth = Math.max(1.5, r / 7); c.fill(); c.stroke();
 }
 
 function draw() {
@@ -162,6 +171,10 @@ function draw() {
   });
   (part < 1 ? b : f).items.forEach((p) => bag(c, X(p.x + 0.5), Y(p.y + 0.5), u * 0.3));
   person(c, cx, cy, u * 0.34);
+  if (f.hit >= 0 && part > 0.75) {
+    const m = mobs[f.hit], s = size(solve.kinds[f.hit]);
+    splat(c, X(Math.max(m.x, Math.min(m.x + s - 1, f.player.x)) + 0.5), Y(Math.max(m.y - s + 1, Math.min(m.y, f.player.y)) + 0.5), u * 0.42);
+  }
   const a = f.action;
   if (a) {
     if (a.type === "walk") cross(c, X(a.to.x + 0.5), Y(a.to.y + 0.5), u * 0.22, "#ffd91f");
@@ -183,10 +196,10 @@ function show() {
 function go(t, animate) { at = Math.max(0, Math.min(solve.frames.length - 1, t)); part = animate && !calm ? 0 : 1; last = performance.now(); show(); }
 function pick(i) {
   solve = SOLVES[i];
-  [...$("tabs").children].forEach((el, k) => el.setAttribute("aria-pressed", k === i));
+  $("pick").value = i;
   $("ticks").innerHTML = solve.frames.slice(1).map((f, k) => {
     const a = f.action, kind = !a ? "" : a.type === "walk" ? "walk" : "red";
-    return `<button aria-label="Tick ${k + 1}${a ? ", click" : ""}"><i class="${kind}">${a ? "✕" : ""}</i>${k + 1}</button>`;
+    return `<button class="${f.hit >= 0 ? "hit" : ""}" aria-label="Tick ${k + 1}${a ? ", click" : ""}${f.hit >= 0 ? ", hit" : ""}"><i class="${kind}">${a ? "✕" : ""}</i>${k + 1}</button>`;
   }).join("");
   [...$("ticks").children].forEach((el, k) => (el.onclick = () => { playing = false; go(k + 1, true); }));
   go(0);
@@ -201,16 +214,14 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-SOLVES.forEach((s, i) => {
-  const el = document.createElement("button");
-  el.textContent = s.name; el.onclick = () => { playing = !calm; pick(i); }; $("tabs").append(el);
-});
+SOLVES.forEach((s, i) => $("pick").append(new Option(s.name, i)));
+$("pick").onchange = (e) => { playing = !calm; pick(Number(e.target.value)); };
 $("tabs").hidden = SOLVES.length < 2;
 $("play").onclick = () => { const end = at === solve.frames.length - 1; playing = !playing; if (playing && end) go(0); else { last = performance.now(); show(); } };
 $("back").onclick = () => { playing = false; go(at - 1); };
 $("next").onclick = () => { playing = false; go(at + 1, true); };
 [["You", (c) => person(c, 22, 22, 14)], ["Walk click", (c) => cross(c, 22, 22, 11, "#ffd91f")], ["Red-x click: attack or take item", (c) => cross(c, 22, 22, 11, "#ff3a22")],
- ["Erased tile: other NPCs can step in", (c) => erased(c, 3, 3, 38)], ["Item on the floor", (c) => bag(c, 22, 22, 14)],
+ ["Erased tile: other NPCs can step in", (c) => erased(c, 3, 3, 38)], ["You hit an NPC (tick outlined in red)", (c) => splat(c, 22, 22, 18)], ["Item on the floor", (c) => bag(c, 22, 22, 14)],
  ["Dashed line: NPC can see you, so it stays still", (c) => { c.setLineDash([8, 7]); c.lineWidth = 5; c.strokeStyle = COLOURS.javelin; c.moveTo(2, 40); c.lineTo(42, 4); c.stroke(); }]]
 .forEach(([text, paint]) => {
   const li = document.createElement("li"), cv = document.createElement("canvas");

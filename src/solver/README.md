@@ -30,6 +30,10 @@ NPC are part of the NPC state; they are what makes stacking possible.
 
 - The Fremennik warband, reinforcements, damage, deaths and run energy.
 - Random wandering. Ending a tick under an NPC that is not red-x'd is illegal.
+- `--no-tick-loss 5` only accepts solves where you attack some NPC within 5 ticks of
+  the start and exactly every 5 ticks after that, with the next attack still landing on
+  time after the end. It assumes your weapon is ready at the start. Range is melee
+  unless `--range` is given.
 - Attacks launched at the player are shown in the output but never optimised.
 
 The ground item rule (clicking an item holds the last red-x'd NPC, even if the

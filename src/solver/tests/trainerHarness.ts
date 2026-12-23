@@ -22,6 +22,7 @@ export class TrainerHarness {
   readonly mobs: Mob[];
   private readonly world = new World();
   private attacks = 0;
+  private hit = -1;
 
   constructor(
     mobs: { x: number; y: number; kind: MobKind; charged?: boolean }[],
@@ -52,6 +53,14 @@ export class TrainerHarness {
     (this.region as any).spawnLosWave(this.player, imported);
     this.region.newMobs = this.region.newMobs.slice(0, mobs.length); // drop the warband
     this.mobs = [...this.region.newMobs];
+    // A scythe-speed melee weapon that does no damage. The trainer still decides when it swings.
+    Object.defineProperty(this.player, "attackSpeed", { value: 5 });
+    this.player.attack = () => true;
+    const didHit = this.player.didAttack.bind(this.player);
+    this.player.didAttack = () => {
+      this.hit = this.mobs.indexOf(this.player.aggro as Mob);
+      didHit();
+    };
     this.mobs.forEach((mob) => {
       const didAttack = mob.didAttack.bind(mob);
       mob.didAttack = () => {
@@ -63,6 +72,7 @@ export class TrainerHarness {
 
   step(action: Action): Snapshot {
     this.attacks = 0;
+    this.hit = -1;
     this.player.currentStats.hitpoint = 1e9;
     if (action?.type === "walk") this.player.moveTo(action.to.x, action.to.y);
     if (action?.type === "attack") this.player.setAggro(this.mobs[action.mob]);
@@ -88,6 +98,7 @@ export class TrainerHarness {
         };
       }),
       attacks: this.attacks,
+      hit: this.hit,
     };
   }
 }

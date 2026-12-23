@@ -10,10 +10,17 @@ import type { Problem, Solution } from "./solver";
 function frames(problem: Problem, solution: Solution) {
   const { arena } = new Simulation(problem.mobs, problem.player).engine;
   const items = solution.items.map(toLosPoint);
-  const simulation = new Simulation(problem.mobs, problem.player, problem.playerRange, solution.items);
-  const capture = () => {
+  const simulation = new Simulation(
+    problem.mobs,
+    problem.player,
+    problem.playerRange,
+    solution.items,
+    problem.attackEvery,
+  );
+  const capture = (hit = -1) => {
     const { player, mobs } = simulation.snapshot();
     return {
+      hit,
       player: toLosPoint(player),
       mobs: mobs.map((mob) => ({ ...toLosPoint(mob), los: mob.los })),
       cleared: simulation.clearedTiles().map(toLosPoint),
@@ -24,7 +31,7 @@ function frames(problem: Problem, solution: Solution) {
   return [
     start,
     ...solution.steps.map(({ action }) => {
-      simulation.step(action);
+      const { hit } = simulation.step(action);
       const shown =
         action?.type === "walk"
           ? { ...action, to: toLosPoint(action.to) }
@@ -32,7 +39,7 @@ function frames(problem: Problem, solution: Solution) {
             ? { ...action, to: items[action.item] }
             : action;
       const via = simulation.passedThrough < 0 ? null : toLosPoint(arena.point(simulation.passedThrough));
-      return { ...capture(), action: shown, via };
+      return { ...capture(hit), action: shown, via };
     }),
   ];
 }
@@ -48,6 +55,7 @@ export function renderViewer(solves: { name: string; problem: Problem; solution:
   const data = solves.map(({ name, problem, solution }) => ({
     name,
     kinds: problem.mobs.map((mob) => mob.kind),
+    every: problem.attackEvery ?? 0,
     frames: frames(problem, solution),
   }));
   const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");

@@ -2,7 +2,7 @@ import { getArena } from "../arena";
 import { MOB_STATS, Simulation } from "../engine";
 import type { Action, MobKind, MobSpec } from "../engine";
 import { fromLosPoint, positionUrl, problemFromUrls } from "../losUrl";
-import { replay, solve } from "../solver";
+import { losesNoTicks, replay, solve } from "../solver";
 import type { Criterion } from "../solver";
 import { mulberry32 } from "./random";
 import { TrainerHarness } from "./trainerHarness";
@@ -151,4 +151,82 @@ test("pulls a javelin one tile into its neighbour from behind the pillar", () =>
     status: "optimal",
     solution: { ticks: 11, clicks: 5 },
   });
+});
+
+test("with zero tick loss, never does worse than random play that kept attacking", () => {
+  const arena = getArena();
+  const kinds = Object.keys(MOB_STATS) as MobKind[];
+  let compared = 0;
+  let repeated = 0;
+  for (let seed = FIRST_SEED * 20; seed <= LAST_SEED * 20; seed++) {
+    const next = mulberry32(seed);
+    const player = arena.point(next(arena.count));
+    const near = Array.from({ length: arena.count }, (_, id) => arena.point(id)).filter(
+      ({ x, y }) => Math.max(Math.abs(x - player.x), Math.abs(y - player.y)) <= 3,
+    );
+    const mobs: MobSpec[] = [];
+    while (mobs.length < 2) {
+      const spec: MobSpec = { kind: kinds[next(kinds.length)], ...near[next(near.length)] };
+      try {
+        new Simulation([spec], player);
+        mobs.push(spec);
+      } catch {
+        // Does not fit; draw again.
+      }
+    }
+    const attackEvery = 2 + next(4);
+    const items = seed % 2 ? [near[next(near.length)]] : [];
+    const problem = { mobs, player, items, attackEvery, goal: {}, maxTicks: 0 };
+    const simulation = new Simulation(mobs, player, 1, items, attackEvery);
+    const actions: Action[] = [];
+    const length = 3 + next(5);
+    try {
+      while (actions.length < length) {
+        const roll = next(8);
+        const under = simulation.engine.coveredBy(simulation.mobs, 0, simulation.player);
+        let action: Action = null;
+        if (under >= 0 ? roll < 6 : roll < 3) action = { type: "attack", mob: under >= 0 ? under : next(2) };
+        else if (roll === 3) action = { type: "walk", to: arena.point(simulation.mobs[next(2)] & 0x3ff) };
+        else if (roll === 4) action = { type: "walk", to: near[next(near.length)] };
+        else if (items.length && roll > 5) action = { type: "take", item: 0 };
+        simulation.step(action);
+        actions.push(action);
+      }
+    } catch {
+      // The position before the illegal action is still a valid target.
+    }
+    if (actions.length === 0) continue;
+    const played = replay(problem, actions);
+    if (!losesNoTicks(played, attackEvery)) continue;
+    const end = played.steps[played.steps.length - 1];
+    problem.maxTicks = actions.length;
+    problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
+    for (const criterion of ["ticks", "clicks"] as Criterion[]) {
+      const { status, solution } = solve({ ...problem, minimise: [criterion] });
+      expect({ seed, status }).toEqual({ seed, status: "optimal" });
+      expect({ seed, ok: solution[criterion] <= played[criterion] }).toEqual({ seed, ok: true });
+      expect({ seed, ok: losesNoTicks(solution, attackEvery) }).toEqual({ seed, ok: true });
+      if (solution.steps.filter((step) => step.hit >= 0).length > 1) repeated++;
+    }
+    compared++;
+  }
+  expect(compared).toBeGreaterThan(80);
+  expect(repeated).toBeGreaterThan(20);
+});
+
+test("stacks without losing a tick, and the trainer agrees", () => {
+  const problem = { ...problemFromUrls(MINOTAUR_START, MINOTAUR_STACKED), attackEvery: 5 };
+  problem.goal.keepsAttacking = true;
+  const { status, solution } = solve(problem);
+  expect(status).toBe("optimal");
+  expect(solution).toMatchObject({ ticks: 11, clicks: 8 });
+  expect(solution.steps.map((step) => step.hit)).toEqual([-1, 0, -1, -1, -1, -1, 0, -1, -1, -1, -1]);
+
+  const trainer = new TrainerHarness(problem.mobs, problem.player, false);
+  for (const { action, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
+  // The next attack still lands on time, with both NPCs in place.
+  const after = trainer.step({ type: "attack", mob: 0 });
+  expect(after.hit).toBe(0);
+  const last = solution.steps[10];
+  expect(after.mobs.map(({ x, y }) => ({ x, y }))).toEqual(last.mobs.map(({ x, y }) => ({ x, y })));
 });

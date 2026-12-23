@@ -301,3 +301,58 @@ test("dragging under the minotaur stacks it whichever way it steps", () => {
     }
   }
 });
+
+// Click the far javelin and let the run there go under the minotaur, from each row beside the pillar.
+test.each([
+  { row: 8, ticks: 8, clicks: ["attack", null, "10,6", "12,6", "attack", "13,6", "attack", null] },
+  { row: 9, ticks: 8, clicks: ["6,7", "attack", null, "12,7", "attack", "13,7", "attack", null] },
+  { row: 10, ticks: 8, clicks: ["7,8", "attack", null, "12,7", "attack", "13,7", "attack", null] },
+  { row: 11, ticks: 9, clicks: ["7,8", null, "attack", null, "12,7", "attack", "13,7", "attack", null] },
+])("an attack dragged under the minotaur from row $row works on every roll", ({ row, ticks, clicks }) => {
+  const start = problemFromUrls(MINOTAUR_START);
+  const mobs = [{ ...start.mobs[0], ...fromLosPoint({ x: 11, y: row }) }, start.mobs[1]];
+  const player = fromLosPoint({ x: 7, y: row });
+  const problem: Problem = { mobs, player, goal: {}, attackEvery: 5 };
+  const actions = clicks.map((click): Action => {
+    if (click === null) return null;
+    if (click === "attack") return { type: "attack", mob: 0 };
+    const [x, y] = click.split(",").map(Number);
+    return { type: "walk", to: fromLosPoint({ x, y }) };
+  });
+  let rolls = 0;
+  const play = (wander: number[][]) => {
+    let risky = 0;
+    try {
+      const simulation = new Simulation(mobs, player);
+      for (; risky < actions.length; risky++) simulation.step(actions[risky], wander[risky]);
+    } catch {
+      // Under the minotaur on this tick: branch on each way it can step.
+      for (let way = 0; way < 4; way++) {
+        const next = wander.slice();
+        next[risky] = [0, way];
+        play(next);
+      }
+      return;
+    }
+    rolls++;
+    const solution = replay(problem, actions, wander);
+    expect(losesNoTicks(solution, 5)).toBe(true);
+    expect(healTicks({ ...problem, mobs }, solution)).toEqual([]);
+    const trainer = new TrainerHarness(mobs, player, false);
+    solution.steps.forEach(({ action, wander: way, ...expected }) => {
+      expect(trainer.step(action, way)).toEqual(expected);
+    });
+    const [javelin, minotaur] = solution.steps[ticks - 1].mobs;
+    expect({ dx: minotaur.x - javelin.x, dy: minotaur.y - javelin.y }).toEqual({ dx: 0, dy: -2 });
+    // Leave the attack running: the stack holds and no further attack or minotaur swing is missed.
+    const due = solution.steps.map((step) => step.hit).lastIndexOf(0) + 6;
+    for (let tick = ticks + 1; tick <= due; tick++) {
+      const { hit, mobs: now } = trainer.step(null);
+      expect(hit).toBe(tick === due ? 0 : -1);
+      expect(now.map(({ x, y }) => ({ x, y }))).toEqual([javelin, minotaur].map(({ x, y }) => ({ x, y })));
+      expect(now[1].delay).toBeGreaterThan(0);
+    }
+  };
+  play([]);
+  expect(rolls).toBeGreaterThan(3);
+});

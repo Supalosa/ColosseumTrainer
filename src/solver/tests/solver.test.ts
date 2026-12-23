@@ -136,3 +136,19 @@ test("never does worse than random play that reached the same position", () => {
   expect(compared).toBeGreaterThan(80);
   expect(red).toBeGreaterThan(20);
 });
+
+test("pulls a javelin one tile into its neighbour from behind the pillar", () => {
+  const problem = problemFromUrls(
+    "https://los.colosim.com/?14102.11102.#2567",
+    "https://los.colosim.com/?13112.11112.#3085",
+  );
+  const items = [
+    { x: 12, y: 12 },
+    { x: 15, y: 12 },
+  ].map(fromLosPoint);
+  const goal = { mobs: problem.goal.mobs, settled: true };
+  expect(solve({ ...problem, items, goal, maxTicks: 13 })).toMatchObject({
+    status: "optimal",
+    solution: { ticks: 11, clicks: 5 },
+  });
+});

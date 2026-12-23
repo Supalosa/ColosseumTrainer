@@ -1,0 +1,93 @@
+import "../../../test/setupFiles";
+
+import { DelayedAction, Manticore, Mob, Player, Settings, Viewport, World } from "osrs-sdk";
+
+import type { LosWaveImport } from "../../content/colosseum/js/LosWaveUrl";
+import { WavesRegion } from "../../content/colosseum/js/WavesRegion";
+import type { Action, MobKind, Snapshot } from "../engine";
+
+const TYPE_BY_KIND: Record<MobKind, number> = {
+  shaman: 1,
+  javelin: 2,
+  jaguar: 3,
+  manticore: 4,
+  minotaur: 5,
+  shockwave: 6,
+};
+
+/** Drives the real trainer region headlessly, exposing the same view as the solver's Simulation. */
+export class TrainerHarness {
+  readonly region: WavesRegion;
+  readonly player: Player;
+  readonly mobs: Mob[];
+  private readonly world = new World();
+  private attacks = 0;
+
+  constructor(
+    mobs: { x: number; y: number; kind: MobKind; charged?: boolean }[],
+    player: { x: number; y: number },
+    spawning: boolean,
+  ) {
+    Settings.inputDelay = 0;
+    DelayedAction.reset();
+    Viewport.viewport = { tick: jest.fn() } as unknown as Viewport;
+    this.region = new WavesRegion();
+    this.region.world = this.world;
+    this.world.addRegion(this.region);
+    this.player = this.region.initialiseRegion().player;
+    this.player.setLocation(player);
+    this.player.destinationLocation = { ...player };
+
+    const imported: LosWaveImport = {
+      mobs: mobs.map(({ x, y, kind, charged }) => ({
+        x: x - 10,
+        y: y - 9,
+        type: TYPE_BY_KIND[kind],
+        extra: charged ? "r" : null,
+      })),
+      player: null,
+      fromWaveStart: spawning,
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (this.region as any).spawnLosWave(this.player, imported);
+    this.region.newMobs = this.region.newMobs.slice(0, mobs.length); // drop the warband
+    this.mobs = [...this.region.newMobs];
+    this.mobs.forEach((mob) => {
+      const didAttack = mob.didAttack.bind(mob);
+      mob.didAttack = () => {
+        this.attacks++;
+        didAttack();
+      };
+    });
+  }
+
+  step(action: Action): Snapshot {
+    this.attacks = 0;
+    this.player.currentStats.hitpoint = 1e9;
+    if (action?.type === "walk") this.player.moveTo(action.to.x, action.to.y);
+    if (action?.type === "attack") this.player.setAggro(this.mobs[action.mob]);
+    this.world.globalTickCounter++;
+    this.world.tickRegion(this.region);
+    return this.snapshot();
+  }
+
+  snapshot(): Snapshot {
+    return {
+      player: { x: this.player.location.x, y: this.player.location.y },
+      mobs: this.mobs.map((mob) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const charged = mob instanceof Manticore && !!(mob as any).attackStyles;
+        const idle = mob instanceof Manticore && !charged;
+        mob.setHasLOS();
+        return {
+          x: mob.location.x,
+          y: mob.location.y,
+          delay: idle ? 0 : Math.max(0, mob.attackDelay),
+          charged,
+          los: mob.hasLOS,
+        };
+      }),
+      attacks: this.attacks,
+    };
+  }
+}

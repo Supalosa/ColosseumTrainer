@@ -1,0 +1,94 @@
+import { MOB_STATS } from "./engine";
+import type { MobSpec } from "./engine";
+import { fromLosPoint, parsePosition, positionUrl, problemFromUrls, toLosPoint } from "./losUrl";
+import { solve } from "./solver";
+import type { Criterion } from "./solver";
+
+const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
+  --min clicks,ticks,attacks   priority order (default ticks,clicks,attacks)
+  --max-ticks N  --max-clicks N  --max-attacks N
+  --any-player                 ignore the player's tile in the goal link
+  --max-los N                  at most N NPCs may see the player at the end
+  --stack                      all NPCs of the same size end on one tile
+  --direct                     fast heuristic for --stack (not proven optimal)
+  --items x,y;x,y              ground items available for red-x (link coordinates)
+  --free-items N               let the solver place N ground items
+  --settled                    end state must hold without further input
+  --range N                    weapon range for attack-clicks (default 1)
+  --time N                     time limit in seconds (default 30)`;
+
+function stackGroups(mobs: MobSpec[]): number[][] {
+  return [1, 2, 3]
+    .map((size) => mobs.map((_, i) => i).filter((i) => MOB_STATS[mobs[i].kind].size === size))
+    .filter((group) => group.length > 1);
+}
+
+function main(argv: string[]) {
+  const urls: string[] = [];
+  const options: Record<string, string> = {};
+  const switches = ["any-player", "settled", "stack", "direct"];
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith("--")) urls.push(argv[i]);
+    else if (switches.includes(argv[i].slice(2))) options[argv[i].slice(2)] = "true";
+    else options[argv[i].slice(2)] = argv[++i];
+  }
+  if (urls.length === 0) throw new Error(USAGE);
+  const number = (name: string) => (options[name] === undefined ? undefined : Number(options[name]));
+
+  const problem = problemFromUrls(urls[0], urls[1]);
+  if (options["any-player"]) delete problem.goal.player;
+  problem.goal.settled = !!options.settled;
+  if (options.stack) problem.goal.stacked = stackGroups(problem.mobs);
+  problem.direct = !!options.direct;
+  problem.freeItems = number("free-items");
+  problem.items = options.items?.split(";").map((item) => {
+    const [x, y] = item.split(",").map(Number);
+    return fromLosPoint({ x, y });
+  });
+  problem.goal.maxLos = number("max-los");
+  problem.minimise = options.min?.split(",") as Criterion[] | undefined;
+  problem.maxTicks = number("max-ticks");
+  problem.maxClicks = number("max-clicks");
+  problem.maxAttacks = number("max-attacks");
+  problem.playerRange = number("range");
+  const seconds = number("time");
+  if (seconds !== undefined) problem.timeLimitMs = seconds * 1000;
+
+  const { status, solution, stats } = solve(problem);
+  console.log(`${status} in ${stats.ms}ms (${stats.nodes} nodes, ${stats.mobStates} NPC states)`);
+  if (!solution) return;
+  console.log(`${solution.ticks} ticks, ${solution.clicks} clicks, ${solution.attacks} attacks taken\n`);
+  const kinds = parsePosition(urls[0]).mobs.map((mob) => mob.kind);
+  const show = (point: { x: number; y: number }) => {
+    const { x, y } = toLosPoint(point);
+    return `(${x},${y})`;
+  };
+  if (solution.items.length) console.log(`items on the floor: ${solution.items.map(show).join(" ")}\n`);
+  let clicks = 0;
+  console.log("tick clicks");
+  solution.steps.forEach((step, i) => {
+    const { action } = step;
+    const input = !action
+      ? ""
+      : action.type === "walk"
+        ? `click ${show(action.to)}`
+        : action.type === "attack"
+          ? `attack ${kinds[action.mob]} #${action.mob + 1}`
+          : `take item ${show(solution.items[action.item])}`;
+    if (action) clicks++;
+    const mobs = step.mobs.map((mob, m) => `${kinds[m]}${show(mob)}${mob.los ? "*" : ""}`).join(" ");
+    console.log(
+      `${String(i + 1).padStart(4)} ${(action ? String(clicks) : "").padStart(6)}  ${input.padEnd(22)} player${show(step.player).padEnd(8)} ${mobs}` +
+        (step.attacks ? `  [${step.attacks} attack${step.attacks > 1 ? "s" : ""}]` : ""),
+    );
+  });
+  const last = solution.steps[solution.steps.length - 1];
+  if (last) console.log(`\n* sees the player\n${positionUrl(kinds, last.mobs, last.player)}`);
+}
+
+try {
+  main(process.argv.slice(2));
+} catch (error) {
+  console.error((error as Error).message);
+  process.exitCode = 1;
+}

@@ -1,0 +1,130 @@
+import { getArena } from "../arena";
+import { MOB_STATS, Simulation } from "../engine";
+import type { Action, MobKind, MobSpec } from "../engine";
+import { fromLosPoint, positionUrl, problemFromUrls } from "../losUrl";
+import { replay, solve } from "../solver";
+import type { Criterion } from "../solver";
+import { mulberry32 } from "./random";
+import { TrainerHarness } from "./trainerHarness";
+
+// Sweep more of the space with e.g. SOLVER_SEEDS=1000-2000. Ranges can run in parallel.
+const [FIRST_SEED, LAST_SEED] = (process.env.SOLVER_SEEDS ?? "1-150").split("-").map(Number);
+
+const MINOTAUR_START = "https://los.colosim.com/?11112.07075.#2823";
+const MINOTAUR_STACKED = "https://los.colosim.com/?11112.12125.#3339";
+const TWO_JAVELINS = "https://los.colosim.com/?13112.11112.#3085";
+
+test("position links round-trip", () => {
+  const { mobs, player } = problemFromUrls(MINOTAUR_START);
+  const kinds = mobs.map((mob) => mob.kind);
+  expect(positionUrl(kinds, mobs, player)).toBe(MINOTAUR_START);
+});
+
+test("stacks a minotaur into a javelin with red-x, and the trainer agrees", () => {
+  const problem = problemFromUrls(MINOTAUR_START, MINOTAUR_STACKED);
+  const { status, solution } = solve(problem);
+  expect(status).toBe("optimal");
+  expect(solution).toMatchObject({ ticks: 11, clicks: 7, attacks: 4 });
+  expect(solution.steps.some((step) => step.action?.type === "attack")).toBe(true);
+
+  const trainer = new TrainerHarness(problem.mobs, problem.player, false);
+  for (const { action, ...expected } of solution.steps) expect(trainer.step(action)).toEqual(expected);
+});
+
+test("stacks two javelins using ground items", () => {
+  const problem = { ...problemFromUrls(TWO_JAVELINS), direct: true, maxTicks: 14 };
+  problem.goal = { stacked: [[0, 1]] };
+  expect(solve(problem).solution).toBeNull();
+
+  const items = [
+    { x: 16, y: 12 },
+    { x: 14, y: 8 },
+  ].map(fromLosPoint);
+  const placed = solve({ ...problem, items });
+  expect(placed.status).toBe("direct");
+  expect(placed.solution).toMatchObject({ ticks: 14, clicks: 5 });
+  const last = placed.solution.steps[13];
+  expect(last.mobs[0]).toMatchObject({ x: last.mobs[1].x, y: last.mobs[1].y });
+
+  expect(solve({ ...problem, freeItems: 2 }).solution).toMatchObject({ ticks: 14, clicks: 5 });
+});
+
+test("only the last red-x'd NPC is held while running to an item", () => {
+  const mobs: MobSpec[] = [
+    { kind: "javelin", x: 23, y: 25 },
+    { kind: "javelin", x: 28, y: 25 },
+  ];
+  const problem = { mobs, player: { x: 23, y: 26 }, goal: {}, items: [{ x: 24, y: 24 }] };
+  const wait: Action = null;
+  const take: Action = { type: "take", item: 0 };
+  // Standing on the item under the first javelin, then picking it up and waiting there.
+  expect(replay(problem, [{ type: "attack", mob: 0 }, take, wait, wait, wait]).steps[4]).toMatchObject({
+    player: { x: 24, y: 24 },
+    mobs: [{ x: 23, y: 25 }, {}],
+  });
+  const wanders = /move randomly/;
+  expect(() => replay(problem, [take, wait])).toThrow(wanders);
+  expect(() => replay(problem, [{ type: "attack", mob: 1 }, take, take])).toThrow();
+  expect(() => replay(problem, [{ type: "attack", mob: 0 }, { type: "walk", to: { x: 24, y: 24 } }, wait])).toThrow(
+    wanders,
+  );
+});
+
+test("never does worse than random play that reached the same position", () => {
+  const arena = getArena();
+  const kinds = Object.keys(MOB_STATS) as MobKind[];
+  let compared = 0;
+  let red = 0;
+  for (let seed = FIRST_SEED; seed <= LAST_SEED; seed++) {
+    const next = mulberry32(seed);
+    const player = arena.point(next(arena.count));
+    const near = Array.from({ length: arena.count }, (_, id) => arena.point(id)).filter(
+      ({ x, y }) => Math.max(Math.abs(x - player.x), Math.abs(y - player.y)) <= 4,
+    );
+    const mobs: MobSpec[] = [];
+    while (mobs.length < 2) {
+      const spec: MobSpec = { kind: kinds[next(kinds.length)], ...near[next(near.length)] };
+      try {
+        new Simulation([spec], player);
+        mobs.push(spec);
+      } catch {
+        // Does not fit; draw again.
+      }
+    }
+    const items = seed % 2 ? [near[next(near.length)], near[next(near.length)]] : [];
+    const simulation = new Simulation(mobs, player, 1, items);
+    const actions: Action[] = [];
+    const length = 3 + next(4);
+    try {
+      while (actions.length < length) {
+        const roll = next(6);
+        const under = simulation.engine.coveredBy(simulation.mobs, 0, simulation.player);
+        let action: Action = null;
+        // Mostly dive under NPCs and red-x them, since that is the subtle part.
+        if (under >= 0 && roll < 4) action = { type: "attack", mob: under };
+        else if (roll === 0) action = { type: "attack", mob: next(2) };
+        else if (roll < 3) action = { type: "walk", to: arena.point(simulation.mobs[next(2)] & 0x3ff) };
+        else if (items.length) action = { type: "take", item: next(2) };
+        else if (roll < 5) action = { type: "walk", to: near[next(near.length)] };
+        simulation.step(action);
+        actions.push(action);
+      }
+    } catch {
+      // The position before the illegal action is still a valid target.
+    }
+    if (actions.length === 0) continue;
+    const problem = { mobs, player, items, goal: {}, maxTicks: actions.length };
+    const played = replay(problem, actions);
+    const end = played.steps[played.steps.length - 1];
+    problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
+    for (const criterion of ["ticks", "clicks", "attacks"] as Criterion[]) {
+      const { status, solution } = solve({ ...problem, minimise: [criterion] });
+      expect({ seed, status }).toEqual({ seed, status: "optimal" });
+      expect({ seed, ok: solution[criterion] <= played[criterion] }).toEqual({ seed, ok: true });
+      if (solution.steps.some((step) => step.action && step.action.type !== "walk")) red++;
+    }
+    compared++;
+  }
+  expect(compared).toBeGreaterThan(80);
+  expect(red).toBeGreaterThan(20);
+});

@@ -1,0 +1,41 @@
+# Wave solver
+
+Finds the quickest inputs that take a Colosseum position to a wanted end state.
+It has its own copy of the trainer's movement, line of sight and attack-timing
+rules, with no rendering or SDK dependency.
+
+    npm run solve -- '<start link>' '<goal link>'
+    npm run solve -- '<start link>' --stack --direct --items '16,12;14,8'
+    npm run solve            # lists every option
+    npm run solve:bench
+
+Links are los.colosim.com positions, and printed coordinates match that site.
+
+## How it works
+
+- `arena.ts` compiles terrain, player paths and line of sight into tables.
+- `engine.ts` advances one tick. NPC state is one int32 per NPC, held in flat
+  arrays, so this file is the natural piece to port to Rust/WASM.
+- `solver.ts` searches tick by tick over (NPC state, player tile) and then finds
+  the fewest clicks among the quickest routes. Results marked `optimal` or
+  `infeasible` are exact. `--direct` results rely on the assumptions documented
+  on `Problem.direct`.
+
+NPCs act before the player each tick, so one NPC update is shared by every move
+the player could make. Clip flags that the player erases by running through an
+NPC are part of the NPC state; they are what makes stacking possible.
+
+## Not modelled
+
+- The Fremennik warband, reinforcements, damage, deaths and run energy.
+- Random wandering. Ending a tick under an NPC that is not red-x'd is illegal.
+- "Attacks" counts attacks launched at the player; a manticore volley is one.
+
+The ground item rule (a red-x'd NPC stays held while the player runs to an item)
+is not in osrs-sdk, so it is the one rule not tested against the trainer.
+
+## Tests
+
+`tests/parity.test.ts` plays random inputs through the real `WavesRegion` and the
+engine side by side. `tests/solver.test.ts` checks that the solver never does
+worse than random play. Both need the beta SDK, like the rest of the suite.

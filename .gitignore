@@ -1,4 +1,5 @@
 dist
+dist-solver
 # MacOSX
 .DS_Store
 

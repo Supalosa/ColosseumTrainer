@@ -7,6 +7,8 @@
     "start": "npx webpack serve",
     "build": "webpack",
     "test": "jest",
+    "solve": "tsc -p tsconfig.solver.json && node dist-solver/solver/cli.js",
+    "solve:bench": "tsc -p tsconfig.solver.json && node dist-solver/solver/bench.js",
     "assets": "osrs-sdk-assets build",
     "link:sdk": "npm --prefix ../osrs-sdk run build && npm link ../osrs-sdk ../osrs-sdk/packages/osrs-sdk-react ../osrs-sdk/packages/osrs-sdk-assets",
     "lint": "eslint . --ext .ts --fix",

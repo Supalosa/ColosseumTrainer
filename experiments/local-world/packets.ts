@@ -35,8 +35,8 @@ function movement(dx:number,dy:number) {
   return 0xa0 | direction
 }
 
-export function update(dx:number,dy:number,hp:number,prayer:number,protect:boolean,inventory:number[]) {
-  const body = new Uint8Array(2*7 + 6 + 8 + 28*3 + 3)
+export function update(dx:number,dy:number,hp:number,prayer:number,protect:boolean,inventory:number[],teleport=false) {
+  const body = new Uint8Array(2*7 + 6 + 8 + 28*3 + (teleport ? 7 : 3))
   const view = new DataView(body.buffer)
   let i = 0
   function stat(skill:number,value:number) {
@@ -53,6 +53,11 @@ export function update(dx:number,dy:number,hp:number,prayer:number,protect:boole
   i+=6
   body.set(container(93,inventory),i)
   // PLAYER_INFO. Local movement followed by a skip over 2046 remote slots.
-  body.set([movement(dx,dy),0x7f,0xf4],112)
+  if (teleport) {
+    // Long local teleport (10111) with the update bit initially clear,
+    // unchanged plane and two 14-bit relative coordinates, byte aligned.
+    const delta = ((dx & 16383) << 14) | (dy & 16383)
+    body.set([0xb8 | (delta >>> 27),delta >>> 19,delta >>> 11,delta >>> 3,delta << 5,0x7f,0xf4],112)
+  } else body.set([movement(dx,dy),0x7f,0xf4],112)
   return body
 }

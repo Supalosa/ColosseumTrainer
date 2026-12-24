@@ -1,0 +1,16 @@
+net.runelite.client.plugins.config.ConfigPlugin
+net.runelite.client.plugins.antidrag.AntiDragPlugin
+net.runelite.client.plugins.camera.CameraPlugin
+net.runelite.client.plugins.entityhider.EntityHiderPlugin
+net.runelite.client.plugins.fps.FpsPlugin
+net.runelite.client.plugins.groundmarkers.GroundMarkerPlugin
+net.runelite.client.plugins.inventorygrid.InventoryGridPlugin
+net.runelite.client.plugins.inventorytags.InventoryTagsPlugin
+net.runelite.client.plugins.keyremapping.KeyRemappingPlugin
+net.runelite.client.plugins.minimap.MinimapPlugin
+net.runelite.client.plugins.mousehighlight.MouseHighlightPlugin
+net.runelite.client.plugins.notes.NotesPlugin
+net.runelite.client.plugins.npchighlight.NpcIndicatorsPlugin
+net.runelite.client.plugins.prayer.PrayerPlugin
+net.runelite.client.plugins.skillcalculator.SkillCalculatorPlugin
+net.runelite.client.plugins.tileindicators.TileIndicatorsPlugin

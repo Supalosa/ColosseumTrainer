@@ -1,0 +1,68 @@
+import { TimedPotion } from './effects'
+import { DelayedAction } from '../../../../osrs-sdk/src/sdk/DelayedAction'
+import { Settings } from '../../../../osrs-sdk/src/sdk/Settings'
+import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
+import type { UnitEquipment } from '../../../../osrs-sdk/src/sdk/Unit'
+import { LoadoutRegistry } from '../../../../osrs-sdk/src/content/LoadoutRegistry'
+import { configureColosseumPlayer, wavesLoadout } from '../../../src/content/colosseum/js/ColosseumLoadout'
+import { colosseumSettings } from '../../../src/content/colosseum/js/ColosseumSettings'
+import { WavesRegion, WAVE_COMPOSITIONS, type WaveNumber } from '../../../src/content/colosseum/js/WavesRegion'
+
+function waveItem(id:number|null):Item|null {
+  if (id === null) return null
+  const template = LoadoutRegistry.get(id)
+  if (!template) throw Error('Unknown Colosseum loadout item '+id)
+  const ItemType = template.constructor as new () => Item
+  return new ItemType()
+}
+
+class DesktopWavesRegion extends WavesRegion {
+  override initialiseRegion() {
+    const {player} = super.initialiseRegion()
+    // The worker bypasses the canvas reset routine. Resolve fresh item
+    // instances per slot so potion doses cannot leak across copies or retries.
+    const equipment = Object.fromEntries(Object.entries(wavesLoadout.equipment)
+      .map(([slot,id]) => [slot,waveItem(id)])) as UnitEquipment
+    const inventory = Array.from({length:28},(_,i)=>waveItem(wavesLoadout.inventory[i] ?? null))
+    inventory.splice(24,3,new TimedPotion('combat'),new TimedPotion('ranged'),new TimedPotion('surge'))
+    player.setUnitOptions({equipment,inventory})
+    configureColosseumPlayer(player)
+    player.currentStats.range = player.stats.range + Math.floor(player.stats.range*.1)+4
+    return {player}
+  }
+
+  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean) {
+    this.setSelectedWave(wave)
+    colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
+    this.requestWaveStart()
+  }
+
+  override midTick() {
+    // Native movement packets consume true tiles. No SDK renderer runs
+    // client ticks to drain its separate interpolation queues.
+    for (const unit of [...this.players, ...this.mobs]) unit.visualPath.length = 0
+  }
+
+  override onGameOver() {
+    // The worker owns its clock and the host offers a retry. The default
+    // SDK implementation stops the canvas loop and adds a reset button.
+  }
+
+  get phase() {
+    if (this.isWaveStartModalOpen()) return 'waiting'
+    if (this.players.length === 0) return 'dead'
+    // Let the SDK finish a simultaneous player and last-NPC death.
+    if (this.players[0].currentStats.hitpoint === 0 || this.mobs.length || this.newMobs.length)
+      return 'active'
+    return this.getWaveTick() === 0 ? 'countdown' : 'cleared'
+  }
+}
+
+export function createWaveRegion(wave:number,forceDoubleSouth=false,npcsAggressive=true) {
+  if (!Number.isInteger(wave) || !(wave in WAVE_COMPOSITIONS)) throw Error('Invalid Colosseum wave')
+  // Each worker owns one arena. Never carry delayed attacks into a retry.
+  DelayedAction.reset()
+  Settings.use3dView = false
+  colosseumSettings.set({waveNumber:wave,forceDoubleSouth,npcsAggressive}, false)
+  return new DesktopWavesRegion([])
+}

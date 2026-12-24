@@ -73,7 +73,7 @@ const LASER_LENGTH = {
   horizontal: ColosseumConstants.ARENA_EAST - ColosseumConstants.ARENA_WEST - 1,
 };
 
-const LASER_SPOT_ANIMS: { [edge in Edge]: { charge: number; fire: number } } = {
+export const LASER_SPOT_ANIMS: { [edge in Edge]: { charge: number; fire: number } } = {
   // Definitions describe travel direction, opposite to the firing orb's edge.
   [Edge.SOUTH]: {
     charge: COLOSSEUM_ASSETS.spotAnims.laserNorthCharge.id,

@@ -5,6 +5,11 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.plaf.ComponentUI;
 import javax.swing.plaf.basic.BasicToggleButtonUI;
+import java.util.Set;
+import net.runelite.api.GameObject;
+import net.runelite.api.Model;
+import net.runelite.api.Scene;
+import net.runelite.api.Projection;
 import net.runelite.client.RuneLite;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
@@ -44,6 +49,32 @@ public final class LockedGpu extends GpuPlugin {
         if (started) return;
         super.startUp();
         started = true;
+    }
+
+    private final FrameTiming timing = FrameTiming.INSTANCE;
+
+    @Override public void preSceneDraw(Scene scene, Projection projection, float x, float y, float z,
+            float pitch, float yaw, int min, int level, int max, Set<Integer> roofs) {
+        if (timing != null && scene.getWorldViewId() == 0) timing.beginScene();
+        super.preSceneDraw(scene, projection, x, y, z, pitch, yaw, min, level, max, roofs);
+    }
+
+    @Override public void drawTemp(Projection projection, Scene scene, GameObject object, Model model,
+            int orientation, int x, int y, int z) {
+        long start = timing == null ? 0 : System.nanoTime();
+        super.drawTemp(projection, scene, object, model, orientation, x, y, z);
+        if (timing != null) timing.tempTime += System.nanoTime() - start;
+    }
+
+    @Override public void postSceneDraw(Scene scene) {
+        super.postSceneDraw(scene);
+        if (timing != null && scene.getWorldViewId() == 0) timing.endScene();
+    }
+
+    @Override public void draw(int color) {
+        long start = timing == null ? 0 : System.nanoTime();
+        super.draw(color);
+        if (timing != null) timing.finish(start, System.nanoTime());
     }
 
     @Override protected void shutDown() {

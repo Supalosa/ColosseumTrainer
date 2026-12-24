@@ -2,6 +2,11 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const assert = require('node:assert/strict')
 
 async function check() {
+  const lite = process.argv.includes('--lite')
+  const combat = process.argv.includes('--combat')
+  const cacheHud = process.argv.includes('--hud')
+  const webgl = cacheHud || combat || process.argv.includes('--webgl')
+  const waves = webgl || lite || process.argv.includes('--waves')
   const title = process.argv.includes('--title')
   const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']})
   const page = await browser.newPage({viewport:{width:1250, height:830}})
@@ -31,7 +36,9 @@ async function check() {
       if (/Client error|Unable to start plugin|Error instantiating plugin|Uncaught exception in event subscriber|Exception in thread|Assertion failed/.test(m.text()))
         unexpected.push(m.text().slice(0, 300))
     })
-    await page.goto(origin + '/desktop.html' + (title ? '?title=1' : ''))
+    await page.goto(origin + '/desktop.html' + (combat ? '?renderer=webgl&plugins=combat' :
+      webgl ? '?renderer=webgl' : lite ? '?plugins=lite&profile=1' :
+      title ? '?title=1' : waves ? '' : '?roam=1') + (cacheHud ? '&hud=cache' : ''))
     const waitFor = async (pattern, timeout=25000) => {
       await page.waitForFunction(re => {
         const el = document.querySelector('#status')
@@ -51,12 +58,151 @@ async function check() {
       assert.match(await read(), state)
     }
     await waitFor(state, 300000)
-    assert.match(await read(), /cache=[1-9]\d* plugins=129 smoothing=false/)
+    assert.match(await read(), combat ? /cache=[1-9]\d* plugins=22 smoothing=false/ :
+      lite ? /cache=[1-9]\d* plugins=17 smoothing=false/ :
+      /cache=[1-9]\d* plugins=129 smoothing=false/)
     for (const file of ['/desktop/cache.pack','/client-1.13.1.jar','/injected-client-1.13.1.jar'])
       assert(local.has(file), 'Missing ' + file)
     for (const file of ['/native.jar','/viewport.js','/three.module.min.js','/region.pack','/player.bin'])
       assert(!local.has(file), 'Unexpected ' + file)
     assert.equal(local.has('/server.js'), !title)
+    assert.equal(local.has('/scene.bin'), webgl)
+    if (waves) {
+      const click = async (x,y) => {
+        await page.mouse.move(x,y,{steps:4})
+        await page.waitForTimeout(300)
+        await page.mouse.down()
+        await page.waitForTimeout(100)
+        await page.mouse.up()
+      }
+      await click(781,380) // First view of the equipment panel.
+      await waitFor(/weapon=27275 .*wave=10 phase=waiting .*gearPending=0 controls=true boost=118/)
+      await page.mouse.move(859,384)
+      await capture('-gear')
+      // Check actual native tab state, including F5 staying on this page.
+      for (const [key,tab] of [['F2',6],['F1',4],['F3',5],['F5',0],['F4',3]]) {
+        await page.keyboard.press(key,{delay:100})
+        await waitFor(new RegExp('tab='+tab+' '))
+      }
+      await advance()
+      await capture('-setup')
+      if (process.argv.includes('--layouts')) {
+        // Use the actual dropdown. Checking only the top-level ID misses
+        // regressions where changing roots leaves the side panels empty.
+        const choose = async (x,y,row,pattern) => {
+          await click(x,y)
+          await page.waitForTimeout(450)
+          await click(x-75,y+18+15*(row-1))
+          await waitFor(pattern)
+        }
+        await click(782,678)
+        await waitFor(/tab=11 /)
+        await click(810,416)
+        await choose(818,560,2,/root=161 .*resized=true stones=0 viewport=765x503/)
+        await capture('-classic')
+        await click(475,316) // Select wave 11 before switching again.
+        await choose(820,560,3,/root=164 .*resized=true stones=1 viewport=765x503/)
+        await capture('-modern')
+        await page.keyboard.press('F4',{delay:100})
+        await waitFor(/tab=3 /)
+        await click(705,408)
+        await waitFor(/neck=33639 slot4=12002/)
+        await click(789,680)
+        await waitFor(/tab=11 /)
+        await choose(838,517,1,/root=548 .*neck=33639 .*resized=false stones=0 viewport=512x334/)
+        await click(366,435)
+        await waitFor(/wave=11 phase=countdown/)
+        await choose(818,560,2,/root=161 .*wave=11 .*resized=true stones=0 viewport=765x503/)
+        await click(1116,184) // Maximize the RuneLite window.
+        await waitFor(/wave=11 phase=active .*npcs=7 .*viewport=977x770/)
+        await choose(927,694,3,/root=164 .*wave=11 phase=active .*npcs=7 .*resized=true stones=1 viewport=977x770/)
+        await capture('-modern-combat')
+        await click(700,643)
+        await waitFor(/wave=11 phase=waiting .*npcs=0/)
+        assert.deepEqual(unexpected, [])
+        return
+      }
+      if (process.argv.includes('--effects')) {
+        await click(662,286)
+        await waitFor(/quick=1 /)
+        await click(662,286)
+        await waitFor(/quick=0 /)
+        await click(782,678)
+        await waitFor(/tab=11 /)
+        await click(748,641)
+        await waitFor(/options=true /)
+        await click(161,277)
+        await advance()
+        await capture('-game-settings')
+        await click(604,215)
+        await waitFor(/options=false /)
+        await page.keyboard.press('F4',{delay:100})
+        await waitFor(/tab=3 /)
+        await click(686,638)
+        await waitFor(/hp=89 .*divine=[1-5]\d\d /)
+        await advance()
+        await click(727,637)
+        await waitFor(/hp=79 .*rangeTimer=[1-5]\d\d /)
+        assert.deepEqual(unexpected, [])
+        return
+      }
+      await click(479,320) // 10 -> 11 -> 1
+      await click(479,320)
+      await click(366,435)
+      await waitFor(/wave=1 phase=countdown/)
+      await waitFor(/wave=1 phase=active .*npcs=4 actors=12816.*12814.*12815.*12811/)
+      // The warband advances into the three adjacent tiles.
+      await page.waitForTimeout(5500)
+      if (webgl) {
+        const preview = page.locator('#fortis-webgl')
+        assert(await preview.isVisible())
+        const aligned = await preview.evaluate(canvas => {
+          const rect = canvas.getBoundingClientRect()
+          const target = document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2)
+          if (!(target instanceof HTMLCanvasElement) || target === canvas) return false
+          const input = target.getBoundingClientRect()
+          return ['left','top','width','height'].every(key => Math.abs(rect[key]-input[key]) < 1)
+        })
+        assert(aligned, 'WebGL preview does not match the game input surface')
+        assert.equal(await page.locator('#fortis-webgl').evaluate(canvas =>
+          canvas.getContext('webgl2').getError()), 0)
+      }
+      if (lite || webgl) await waitFor(/phase=active .*timing=\d+ FPS .*incl. models/)
+      if (cacheHud) {
+        assert.match(await page.locator('#gpu').getAttribute('title'), /HUD reused [1-9]\d*\//)
+        await page.mouse.click(385,355,{button:'right',delay:120})
+        await page.waitForTimeout(450)
+        await capture('-menu')
+        await page.mouse.move(150,250)
+        await page.waitForTimeout(450)
+        await page.keyboard.press('F3',{delay:100})
+        await waitFor(/tab=5 /)
+        await page.keyboard.press('F4',{delay:100})
+        await waitFor(/tab=3 /)
+      }
+      await click(386,360) // Attack the Fremennik to the east.
+      await waitFor(/animation=9493 target=[1-9]/)
+      await capture('-attack')
+      await waitFor(/actors=.*1281[456]\/-?\d+\/\d+/)
+      await capture('-hits')
+      await click(553,510)
+      await waitFor(/hp=99 .*wave=1 phase=waiting .*npcs=0/)
+      if (webgl) assert(await page.locator('#fortis-webgl').isHidden())
+      if (lite || webgl) assert.equal(await page.locator('#gpu').textContent(), 'GPU locked on')
+      const yaw = async () => Number((await read()).match(/yaw=(\d+)/)[1])
+      const before = await yaw()
+      await page.mouse.move(150,306)
+      await page.mouse.down({button:'middle'})
+      await page.waitForTimeout(250)
+      await page.mouse.move(208,332,{steps:24})
+      await page.waitForTimeout(350)
+      await page.mouse.up({button:'middle'})
+      await advance()
+      assert.notEqual(await yaw(),before,'Middle drag did not turn the game camera')
+      assert.match(await read(),/mouse=0/)
+      assert.deepEqual(unexpected, [])
+      return
+    }
     await advance()
     // On a cold profile the scene and inventory models arrive after LOGGED_IN.
     if (!title) await waitFor(/server=[1-9]\d+ /)

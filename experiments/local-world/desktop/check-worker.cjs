@@ -1,36 +1,17 @@
-// Exercise the bundled desktop worker on a deterministic clock, with no DOM or network.
 const assert = require('node:assert/strict')
-const vm = require('node:vm')
-const fs = require('node:fs')
-const path = require('node:path')
-const read = name => fs.readFileSync(path.join(__dirname, '../out', name), 'utf8')
-let tick
-const frames = []
-const sandbox = vm.createContext({
-  location: {search:'?desktop'}, TextEncoder,
-  navigator: {userAgent:'offline'},
-  performance: {now:()=>0},
-  setInterval(callback,ms) { assert.equal(ms,600); tick=callback },
-  importScripts(file) {
-    assert.equal(file,'arena.js')
-    vm.runInContext(read(file),sandbox)
-  },
-  postMessage(body) { frames.push(Buffer.from(body)) }
-})
-sandbox.self = sandbox
-vm.runInContext(read('server.js'),sandbox)
-const send = data => sandbox.onmessage({data})
-const step = data => {
-  send(data)
-  tick()
-  assert.equal(frames.length,1)
-  return frames.shift()
+const worker = require('./worker-harness.cjs')()
+const {spawn,send} = worker
+function freeRoam(frame) {
+  assert.equal(frame.wave,0)
+  assert.equal(frame.phase,0)
+  assert.equal(frame.mobs.length,0)
+  assert.equal(frame.shots.length,0)
+  return frame.player
 }
-assert.equal(frames.length,2)
-const spawn = frames.shift()
+const initial = freeRoam(worker.initial)
+const step = data => freeRoam(worker.step(data))
 assert.equal(spawn.length,4608)
 assert.equal(spawn.readUInt32BE(), (1823<<16) | (3114<<2))
-const initial = frames.shift()
 assert.equal(initial[115],2) // appearance mask
 assert(initial.subarray(117).includes('reniarT')) // reverse-encoded appearance
 const energy = frame => frame.readUInt16BE(frame.length-58)
@@ -40,8 +21,8 @@ assert.equal(energy(initial),10000)
 assert.equal(initial.readUInt16BE(initial.length-52),94)
 assert.deepEqual([4,5,6,7].map(i=>inventory(initial,i)),[20997,12954,6585,23995])
 assert.equal(equipment(initial,3),22325)
+assert.equal(equipment(initial,12),28307)
 assert.deepEqual([...initial.subarray(-6)],[45,0,0,0,0,0])
-send('start')
 const eat = step({eat:2})
 assert.deepEqual([0,1,2,3].map(i=>eat.readUInt16LE(28+i*3)), [386,386,0,386])
 assert.equal(eat[115],64) // animation mask
@@ -52,7 +33,7 @@ assert.equal(east[112],0x98)
 
 // Child IDs 9..37 of the fixed prayer book, in widget order.
 const bits = [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,20,22,19,21,23,24,25,26,27,28]
-const disabled = new Set([15,16,17,24,26,37])
+const disabled = new Set([15,17,24,26,37])
 const flags = frame => frame[17]<<24 | frame[16]<<16 | frame[19]<<8 | frame[18]
 for (let prayer=9; prayer<=37; prayer++) {
   const expected = disabled.has(prayer) ? 0 : 1<<bits[prayer-9]

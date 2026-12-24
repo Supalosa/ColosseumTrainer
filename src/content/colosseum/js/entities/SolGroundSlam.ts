@@ -2,6 +2,8 @@
 
 import { Weapon, Unit, AttackBonuses, ProjectileOptions, Random, Projectile, Entity, Region, CollisionType, LineOfSightMask, Location, CacheRenderInstancedModel, CacheRenderReferences } from "osrs-sdk";
 
+import { COLOSSEUM_ASSETS } from "../../../../assets";
+
 class SolGroundSlamWeapon extends Weapon {
   calculateHitDelay(distance: number) {
     return 1;
@@ -41,7 +43,7 @@ export class SolGroundSlam extends Entity {
 
   create3dModel() {
     return CacheRenderInstancedModel.forRenderable(this, CacheRenderReferences.spotAnim([{
-      id: 2669,
+      id: COLOSSEUM_ASSETS.spotAnims.solDust.id,
       delay: this.delay ?? 0,
       height: 0,
     }]));

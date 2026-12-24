@@ -16,6 +16,8 @@ import java.awt.Font;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import javax.swing.SwingUtilities;
+import javax.swing.text.StyleContext;
+import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.overlay.OverlayManager;
 import okhttp3.OkHttpClient;
 import java.io.*;
@@ -45,6 +47,7 @@ public final class OfflineDesktop implements ClientConfiguration {
         world.session.receive(initial);
     }
     public void receive(String frame) { world.session.receive(frame); }
+    public void selectRenderer(String mode) { world.session.probe.selected = mode; }
     public String command() { return world.session.command(); }
 
     private boolean blockInput() {
@@ -53,6 +56,34 @@ public final class OfflineDesktop implements ClientConfiguration {
     }
 
     public void start(int pageSize, String seed) throws Exception {
+        primeOverlayFonts();
+        startClient("/str", pageSize, seed);
+    }
+
+    // CheerpJ resolves registered families to SansSerif. Seed Swing's cache
+    // before RuneLite's FontManager and FontType remember that fallback.
+    private static void primeOverlayFonts() throws Exception {
+        var context = StyleContext.getDefaultStyleContext();
+        var defaults = context.getStyle(StyleContext.DEFAULT_STYLE);
+        // JDK 17 StyleContext.getFont derives matching families from this attribute.
+        String key = "FONT_ATTRIBUTE_KEY";
+        Object previous = defaults.getAttribute(key);
+        try {
+            for (String file : List.of("runescape.ttf", "runescape_bold.ttf", "runescape_small.ttf")) {
+                try (var input = FontManager.class.getResourceAsStream(file)) {
+                    var face = Font.createFont(Font.TRUETYPE_FONT, input);
+                    defaults.addAttribute(key, face);
+                    int style = file.equals("runescape_bold.ttf") ? Font.BOLD : Font.PLAIN;
+                    context.getFont(face.getFamily(), style, 16);
+                }
+            }
+        } finally {
+            if (previous == null) defaults.removeAttribute(key);
+            else defaults.addAttribute(key, previous);
+        }
+    }
+
+    void startClient(String cacheRoot, int pageSize, String seed) throws Exception {
         System.setProperty("jagex.userhome",System.getProperty("user.home"));
         System.setProperty("runelite.delaystart","true");
         System.setProperty("jagex.disableBouncyCastle","true");
@@ -70,10 +101,10 @@ public final class OfflineDesktop implements ClientConfiguration {
             RuneLite.DEFAULT_SESSION_FILE,null,false,true));
         RuneLite.setInjector(injector);
         injector.injectMembers(game);
-        CacheSeed.install(seed);
+        if (seed != null) CacheSeed.install(seed);
         stage("Starting client thread");
         game.initialize();
-        cache=new CacheSocket("/str",pageSize);
+        cache=new CacheSocket(cacheRoot,pageSize);
         vy.rx(au.pm,cache,false,-1901362999);
         var config=injector.getInstance(ConfigManager.class);
         config.load();
@@ -83,7 +114,9 @@ public final class OfflineDesktop implements ClientConfiguration {
         // Build the index on disk, avoiding a full classpath scan in CheerpJ.
         // Keep RuneLite's own dependency ordering and descriptor checks.
         List<Class<?>> builtins = new ArrayList<>();
-        try (var input = OfflineDesktop.class.getResourceAsStream("/builtin-plugins.txt");
+        boolean combat = Boolean.getBoolean("fortis.combat");
+        String index = combat || Boolean.getBoolean("fortis.lite") ? "/lite-plugins.txt" : "/builtin-plugins.txt";
+        try (var input = OfflineDesktop.class.getResourceAsStream(index);
              var reader = new BufferedReader(new InputStreamReader(input, java.nio.charset.StandardCharsets.UTF_8))) {
             String name;
             while ((name = reader.readLine()) != null) {
@@ -91,18 +124,20 @@ public final class OfflineDesktop implements ClientConfiguration {
                 if (type != net.runelite.client.plugins.gpu.GpuPlugin.class) builtins.add(type);
             }
         }
+        if (combat) {
+            builtins.add(net.runelite.client.plugins.stretchedmode.StretchedModePlugin.class);
+            builtins.add(net.runelite.client.plugins.itemstats.ItemStatPlugin.class);
+            builtins.add(net.runelite.client.plugins.statusbars.StatusBarsPlugin.class);
+            builtins.add(net.runelite.client.plugins.boosts.BoostsPlugin.class);
+            builtins.add(net.runelite.client.plugins.animsmoothing.AnimationSmoothingPlugin.class);
+        }
         plugins.loadPlugins(builtins,null);
         LockedGpu.install(plugins);
         stage("Loaded "+plugins.getPlugins().size()+" plugins");
         plugins.loadDefaultPluginConfiguration(null);
         var ui=injector.getInstance(ClientUI.class);
         stage("Opening RuneLite");
-        // Use the actual font object. Looking it up again by family through
-        // StyleContext in CheerpJ substitutes a system font for RuneScape.
-        try (var input = net.runelite.client.ui.FontManager.class.getResourceAsStream("runescape.ttf")) {
-            var font = Font.createFont(Font.TRUETYPE_FONT, input).deriveFont(16f);
-            javax.swing.UIManager.put("defaultFont", new javax.swing.plaf.FontUIResource(font));
-        }
+        javax.swing.UIManager.put("defaultFont", new javax.swing.plaf.FontUIResource(FontManager.getRunescapeFont()));
         ui.init();
         // CheerpJ 5.1 faults in FlatButtonUI.installDefaults when RuneLite
         // builds plugin toggles, configuration buttons and spinner arrows.
@@ -124,6 +159,13 @@ public final class OfflineDesktop implements ClientConfiguration {
             public void keyReleased(KeyEvent e) { if (blockInput()) e.consume(); }
         });
         overlays.init();
+        if (world != null && world.session.probe != null) {
+            // RuneLite 1.13.1 registers 71 widget positioners. Only this one
+            // targets an interface in GameInterfaces' fixed layout. Filter
+            // before plugins start so their own overlays remain untouched.
+            overlays.removeIf(o -> o.getClass().getName().startsWith("net.runelite.client.ui.overlay.WidgetOverlays$")
+                && !"MULTICOMBAT_FIXED".equals(o.getName()));
+        }
         plugins.startPlugins();
         ui.show();
         var toolbar=injector.getInstance(ClientToolbar.class);
@@ -151,11 +193,29 @@ public final class OfflineDesktop implements ClientConfiguration {
         stage("Client window ready");
         game.unblockStartup();
     }
+    // Read settings only when the profiler publishes a completed sample.
+    public String frameSettings() {
+        var callbacks = game.getDrawCallbacks();
+        String renderer = callbacks instanceof RendererProbe ? ((RendererProbe)callbacks).mode()
+            : callbacks instanceof LockedGpu ? "RuneLite GPU" : "other";
+        if (game.kz instanceof HudCallbacks) renderer += ((HudCallbacks)game.kz).stats();
+        for (var plugin : plugins.getPlugins()) {
+            if (!(plugin instanceof net.runelite.client.plugins.fps.FpsPlugin)
+                || !plugins.isPluginActive(plugin)) continue;
+            var fps = (net.runelite.client.plugins.fps.FpsConfig)plugins.getPluginConfigProxy(plugin);
+            return renderer + " · FPS Control limits (focused / unfocused) "
+                + (fps.limitFps() ? Integer.toString(fps.maxFps()) : "off") + " / "
+                + (fps.limitFpsUnfocused() ? Integer.toString(fps.maxFpsUnfocused()) : "off");
+        }
+        return renderer + " · FPS Control inactive";
+    }
+
     public String status() {
         if(error!=null || cache.failure!=null) return "Failed " + (error!=null?error:cache.failure);
         if (world != null && world.error != null) return "Failed " + world.error;
         var renderer=game.getDrawCallbacks();
-        boolean gpu=game.isGpu() && renderer instanceof LockedGpu && plugins.isPluginActive((LockedGpu)renderer);
+        boolean gpu=game.isGpu() && (renderer instanceof RendererProbe ||
+            renderer instanceof LockedGpu && plugins.isPluginActive((LockedGpu)renderer));
         if (world != null && world.ready && !gpu) return "Failed to initialize RuneLite GPU";
         return game.getGameState()+" cycle="+game.getGameCycle()+" cache="+cache.requests
             +" plugins="+plugins.getPlugins().size()+" smoothing="+(game.getAnimationInterpolationFilter()!=null)
@@ -163,6 +223,7 @@ public final class OfflineDesktop implements ClientConfiguration {
             +" settings="+(settings!=null && settings.getPanel().isShowing())
             +" gpu="+gpu
             +(world==null ? "" : " ready="+world.ready+" root="+(world.ready ? game.getTopLevelInterfaceId() : -1)
-                +" "+world.session.status());
+                +" "+world.session.status()+" yaw="+game.getCameraYawTarget()+" mouse="+game.getMouseCurrentButton())
+            +(FrameTiming.INSTANCE == null ? "" : " fps="+game.getFPS()+" timing="+FrameTiming.INSTANCE.report);
     }
 }

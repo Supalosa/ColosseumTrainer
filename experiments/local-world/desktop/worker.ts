@@ -1,3 +1,9 @@
+import {timers,TimedPotion} from './effects'
+import {sound} from '../headless'
+import { Potion } from '../../../../osrs-sdk/src/sdk/gear/Potion'
+import { SeekingDragonArrows } from '../../../../osrs-sdk/src/content/equipment/SeekingDragonArrows'
+import { NecklaceOfRupture } from '../../../../osrs-sdk/src/content/equipment/NecklaceOfRupture'
+import { VenatorBow } from '../../../../osrs-sdk/src/content/weapons/VenatorBow'
 import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
 import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
 import { Equipment } from '../../../../osrs-sdk/src/sdk/Equipment'
@@ -16,7 +22,8 @@ import { AmuletOfFury } from '../../../../osrs-sdk/src/content/equipment/AmuletO
 import { ScytheOfVitur } from '../../../../osrs-sdk/src/content/weapons/ScytheOfVitur'
 import { TwistedBow } from '../../../../osrs-sdk/src/content/weapons/TwistedBow'
 import { BladeOfSaeldor } from '../../../../osrs-sdk/src/content/weapons/BladeOfSaeldor'
-import { CACHE_ASSETS } from '../../../../osrs-sdk/src/assets/CacheAssets'
+import { CACHE_ASSETS, SEMANTIC_POSE_MAP } from '../../../../osrs-sdk/src/assets/CacheAssets'
+import { takeAnimation, hits, targetIndex } from './combat'
 import { container } from '../packets'
 
 // Keep equipment and its bonuses on the same SDK player that runs movement
@@ -36,6 +43,13 @@ export function itemId(item:Item|null|undefined):number {
   if (item instanceof Shark) return 385 // SDK food has no cacheItemId.
   const id = item.cacheItemId
   if (typeof id !== 'number') throw Error('Missing local item ID')
+  // The trainer uses fallback IDs for its older cache. This store has
+  // the real items, charged bow and the lower-dose potion variants.
+  if (item instanceof SeekingDragonArrows) return 33595
+  if (item instanceof NecklaceOfRupture) return 33639
+  if (item instanceof VenatorBow) return 27610
+  if (item instanceof UltorRing) return 28307 // SDK ID 25485 is the beta item.
+  if (item instanceof Potion) return id + (4-item.doses)*(id===22461 || item instanceof TimedPotion ? 3 : 2)
   return id
 }
 
@@ -43,16 +57,41 @@ export function itemId(item:Item|null|undefined):number {
 const slots = ['helmet','cape','necklace','weapon','chest','offhand',null,
   'legs',null,'gloves','feet',null,'ring','ammo'] as const
 
-type Action = {run?:boolean, prayer?:number, eat?:number, equip?:number, unequip?:number, item?:number}
+// The run's Piety sound (12645) is absent from cache 2671. Use the
+// corresponding legacy effect already selected by the SDK for this cache.
+const prayerSounds:Record<number,number> = {
+  16:2678,21:2675,22:2677,23:2676,25:2680,33:2685,35:CACHE_ASSETS.sounds.piety.id,36:2670
+}
+
+type Action = {quick?:boolean, special?:boolean, run?:boolean, prayer?:number, eat?:number, equip?:number, unequip?:number, item?:number}
 export function desktopAction(player:Player, data:Action) {
-  if (data.run === true) {
+  const weapon = player.equipment.weapon
+  if (data.quick === true && player.currentStats.prayer > 0) {
+    const state = timers(player)
+    state.quick = !state.quick
+    for (const prayer of player.prayerController.prayers) {
+      if (!state.quick) prayer.deactivate()
+      else if (prayer.name === 'Protect from Range' || prayer.name === 'Piety') prayer.activate(player)
+    }
+    if (state.quick) { sound(prayerSounds[22]); sound(prayerSounds[35]) }
+    else sound(2663)
+  } else if (data.special === true && weapon?.hasSpecialAttack()) {
+    player.useSpecialAttack = !player.useSpecialAttack
+  } else if (data.run === true) {
     player.running = !player.running && player.currentStats.run > 0
   } else if (Number.isInteger(data.prayer)) {
     const name = prayers.find(([child]) => child === data.prayer)?.[1]
-    if (name) player.prayerController.findPrayerByName(name)?.toggle(player)
+    const prayer = name && player.prayerController.findPrayerByName(name)
+    if (prayer && player.currentStats.prayer > 0 && prayer.disabledTicks === 0 && player.stats.prayer >= prayer.levelRequirement()) {
+      prayer.toggle(player)
+      timers(player).quick = false
+      if (!prayer.nextActiveState) sound(2663)
+      else if (prayerSounds[data.prayer]) sound(prayerSounds[data.prayer])
+    }
   } else if (Number.isInteger(data.eat)) {
     const food = player.inventory[data.eat]
-    if (food instanceof Shark) food.inventoryLeftClick(player)
+    if (food instanceof Shark || (food instanceof Potion && itemId(food) === data.item))
+      food.inventoryLeftClick(player)
   } else if (Number.isInteger(data.equip)) {
     const gear = player.inventory[data.equip]
     // A second click in the same tick may refer to an already swapped item.
@@ -62,21 +101,27 @@ export function desktopAction(player:Player, data:Action) {
     const gear = slot && player.equipment[slot]
     if (gear && itemId(gear) === data.item) gear.unequip(player)
   }
+  if (player.equipment.weapon !== weapon) player.useSpecialAttack = false
 }
 
 const animation = CACHE_ASSETS.playerAnimations
 const short = (value:number) => [value >> 8, value & 255]
 
-function appearance(overhead:number, equipment:number[]) {
+const smart = (value:number) => value < 128 ? [value] : short(32768+value)
+
+function appearance(overhead:number, equipment:number[],player:Player) {
   // When armour comes off, send the default male identity kits instead
   // of leaving an invisible head, torso, arms, legs, hands or feet.
   const kit = [null,null,null,null,18,null,equipment[4] ? null : 26,
     36,equipment[0] ? null : 0,33,42,equipment[0] ? null : 10]
   const gear = equipment.slice(0,12).flatMap((item,i) =>
     item ? short(2048+item) : kit[i] === null ? [0] : short(256+kit[i]))
-  const idle = equipment[3] === CACHE_ASSETS.items.scytheOfVitur.id ? animation.scytheIdle : animation.idle
-  const sequences = [idle.id, 823, animation.walk.id, animation.walkBack.id,
-    animation.strafeLeft.id, animation.strafeRight.id, animation.run.id]
+  const weapon = player.equipment.weapon
+  const pose = (index:number, fallback:number) => SEMANTIC_POSE_MAP[index as keyof typeof SEMANTIC_POSE_MAP]?.id ?? fallback
+  const sequences = [pose(weapon?.idleAnimationId,animation.idle.id),823,
+    pose(weapon?.walkAnimationId,animation.walk.id),pose(weapon?.walkBackAnimationId,animation.walkBack.id),
+    pose(weapon?.strafeLeftAnimationId,animation.strafeLeft.id),pose(weapon?.strafeRightAnimationId,animation.strafeRight.id),
+    pose(weapon?.runAnimationId,animation.run.id)]
   return [
     0, -1, overhead, // Male, no skull, current overhead prayer icon.
     ...gear, ...new Array(12).fill(0), // Equipment, then cosmetic overrides.
@@ -111,37 +156,64 @@ const prayers = [
 ] as const
 
 let previousOverhead:number|undefined
+let previousTarget = -1
 let previousEquipment:number[] = []
-export function desktopTick(body:Uint8Array, player:Player, ate:boolean):Uint8Array {
+export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=false):Uint8Array {
   let flags = 0
   for (const prayer of player.prayerController.activePrayers()) {
     const bit = prayers.findIndex(([,name]) => name === prayer.name)
     if (bit >= 0) flags |= 1 << bit
   }
+  if (!flags) timers(player).quick = false
   body.set([flags >> 16, flags >> 24, flags, flags >> 8], 16)
   const overhead = [14,13,12,15,17,16].findIndex(bit => flags & 1 << bit)
   const equipment = slots.map(slot => slot ? itemId(player.equipment[slot]) : 0)
   const movedTwo = (body[112] & 0x30) === 0x20
   let mask = 0
   const blocks:number[] = []
+  const target = targetIndex(player)
+  if (target !== previousTarget) {
+    mask |= 0x20
+    blocks.push(...(target === -1 ? [104] : [128,1,...short(target),0]))
+    previousTarget = target
+  }
+  const damage = hits(player)
+  if (damage.length || reset) {
+    mask |= 0x80000
+    blocks.push(1,0,0,0,128-Math.min(30,Math.ceil(player.currentStats.hitpoint*30/player.stats.hitpoint)))
+  }
   if (overhead !== previousOverhead || equipment.some((item,i) => item !== previousEquipment[i])) {
-    const model = appearance(overhead,equipment)
+    const model = appearance(overhead,equipment,player)
     mask |= 2
     blocks.push(-model.length, ...model.reverse())
   }
   if (movedTwo) {
     // Revision 241 has a separate speed override for this step (mask
     // 0x4000). The client reads a byte minus 128, and speed 2 is RUN.
-    mask |= 0x80
+    mask |= 0x4000
     blocks.push(128+2)
   }
-  if (ate) {
+  if (damage.length) {
+    mask |= 0x20000
+    blocks.push(damage.length)
+    for (const hit of damage) blocks.push(hit ? 16 : 12, ...smart(hit),0,4)
+  }
+  const pose = takeAnimation(player) as keyof typeof SEMANTIC_POSE_MAP
+  const sequence = ate ? animation.eat.id : SEMANTIC_POSE_MAP[pose]?.id ?? -1
+  if (sequence >= 0 || reset) {
     mask |= 64
-    blocks.push(animation.eat.id >> 8, animation.eat.id + 128, 128)
+    blocks.push(sequence >> 8, sequence + 128, 128)
   }
   if (mask) {
     body[112] = body[112] === 0 ? 0xc0 : body[112] | 0x40
-    if (movedTwo) blocks.unshift(0x40)
+    if (mask > 0xffff) {
+      mask |= 0x2000
+      blocks.unshift(mask >> 16)
+    }
+    if (mask > 0xff) {
+      mask |= 0x80
+      blocks.unshift(mask >> 8)
+    }
     blocks.unshift(mask)
   }
   const extra = previousOverhead === undefined ? initialState() : []

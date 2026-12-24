@@ -411,11 +411,8 @@ export class WavesRegion extends ColosseumRegion {
     this.reinforcementTicks = REINFORCEMENT_DELAY_TICKS;
   }
 
-  override async preload() {
-    await Promise.all([
-      super.preload(),
-      ...this.pendingMobs.map((mob) => mob.preload()),
-    ]);
+  protected override async preloadEncounter() {
+    await Promise.all(this.pendingMobs.map((mob) => mob.preload()));
   }
 
   private notifyWaveStateChanged() {

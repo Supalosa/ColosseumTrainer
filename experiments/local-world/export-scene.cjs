@@ -24,9 +24,9 @@ function readChunks(id) {
 }
 
 // Each triangle contains three signed short (east, south, height) triples in
-// 1/128 tiles, then three unsigned packed sRGB ints. All fields are big endian.
+// 1/128 tiles, then three packed transparency/RGB words. All fields are big endian.
 const stride = 30
-function pack(kind, chunks) {
+function pack(kind, chunks, faint = false) {
   const capacity = chunks.reduce((count, chunk) => count + chunk.indices.length / 3, 0)
   const bytes = Buffer.allocUnsafe(capacity * stride)
   let offset = 0
@@ -34,9 +34,11 @@ function pack(kind, chunks) {
     assert.equal(indices.length % 3, 0)
     assert.equal(positions.length, colors.length * 3)
     for (let i = 0; i < indices.length; i += 3) {
-      // The local renderer uses a single opaque pass. Discard nearly invisible
-      // geometry and use a half-opacity cutoff for translucent faces.
-      if ((alphas[indices[i]] & 255) >= 128) continue
+      const alpha = alphas[indices[i]] & 255
+      if (alpha === 255 || (alpha >= 128) !== faint) continue
+      // Fully invisible faces are omitted, leaving 255 as a terrain marker.
+      // WebGL can then substitute live tile lighting without touching props.
+      const tag = kind === 'terrain' ? 255 : alpha
       for (let j = 0; j < 3; ++j) {
         const vertex = indices[i+j]
         assert.ok(vertex >= 0 && vertex < colors.length)
@@ -50,7 +52,7 @@ function pack(kind, chunks) {
         bytes.writeInt16BE(east, offset + j * 6)
         bytes.writeInt16BE(south, offset + j * 6 + 2)
         bytes.writeInt16BE(height, offset + j * 6 + 4)
-        bytes.writeUInt32BE(colors[vertex] & 0xffffff, offset + 18 + j * 4)
+        bytes.writeUInt32BE(tag * 0x1000000 + (colors[vertex] & 0xffffff), offset + 18 + j * 4)
       }
       offset += stride
     }
@@ -58,11 +60,15 @@ function pack(kind, chunks) {
   return bytes.subarray(0, offset)
 }
 
-const parts = ['terrain', 'opaque', 'transparent'].map(kind =>
-  pack(kind, readChunks(scene.compiledAssets[kind])))
+// Preserve the old viewport's triangle count. WebGL reads the additional
+// low-opacity faces through EOF and uses all eight transparency bits.
+const transparent = readChunks(scene.compiledAssets.transparent)
+const parts = ['terrain', 'opaque'].map(kind => pack(kind, readChunks(scene.compiledAssets[kind])))
+parts.push(pack('transparent', transparent))
 const count = parts.reduce((n, part) => n + part.length / stride, 0)
 const header = Buffer.alloc(4)
 header.writeUInt32BE(count)
+parts.push(pack('transparent', transparent, true))
 fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true })
 fs.writeFileSync(path.join(__dirname, 'out/scene.bin'), Buffer.concat([header, ...parts]))
-console.log('Colosseum 7216 (%s), %d triangles', manifest.bundleVersion, count)
+console.log('Colosseum 7216 (%s), %d triangles', manifest.bundleVersion, count + parts[3].length / stride)

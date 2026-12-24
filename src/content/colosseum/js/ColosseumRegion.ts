@@ -1,8 +1,11 @@
 "use strict";
 
-import { Region, Viewport, Settings, Player, Unit, CardinalDirection, ImageLoader, Trainer, CanvasSpriteModel, CollisionType, LineOfSightMask, Entity } from "osrs-sdk";
+import { GraphicsObject, Region, Viewport, Settings, Player, Unit, CardinalDirection, ImageLoader, Trainer, CanvasSpriteModel, CollisionType, LineOfSightMask, Entity } from "osrs-sdk";
 import type { Loadout } from "osrs-sdk";
+import { Scene } from "three";
 
+import { COLOSSEUM_ASSETS } from "../../../assets";
+import { LASER_SPOT_ANIMS } from "./entities/LaserOrb";
 
 import ColosseumMapImage from "../assets/images/map.png";
 
@@ -177,6 +180,39 @@ export class ColosseumRegion extends Region {
     return {
       player: player,
     };
+  }
+
+  override async preload() {
+    await Promise.all([super.preload(), this.preloadEncounter()]);
+  }
+
+  // Each encounter prepares objects that are absent from the initial scene.
+  protected async preloadEncounter() {
+    const { sandPool, solDust } = COLOSSEUM_ASSETS.spotAnims;
+    const ids: number[] = [sandPool.id, solDust.id];
+    for (const { charge, fire } of Object.values(LASER_SPOT_ANIMS)) {
+      ids.push(charge, fire);
+    }
+    await this.preloadInstancedSpotAnims(ids);
+  }
+
+  protected async preloadInstancedSpotAnims(ids: number[]) {
+    if (!Settings.use3dView) return;
+
+    // Placement and delay don't affect the shared frames. Keep the temporary
+    // graphics out of the region and return their slots after preparation.
+    const scene = new Scene();
+    const warm = async (id: number) => {
+      const model = new GraphicsObject(this, { x: 0, y: 0 }, id).create3dModel();
+      try {
+        await model.preload();
+      } finally {
+        model.destroy(scene);
+      }
+    };
+    await Promise.all(ids.map((id) => warm(id).catch((error) => {
+      console.warn(`Failed to warm up spot animation ${id}`, error);
+    })));
   }
 
   override reset(startWorld = true) {

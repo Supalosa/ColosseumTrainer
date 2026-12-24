@@ -1,0 +1,95 @@
+import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
+import {RapidHeal} from '../../../../osrs-sdk/src/content/prayers/RapidHeal'
+import {Potion} from '../../../../osrs-sdk/src/sdk/gear/Potion'
+import {sounds, sound} from '../headless'
+
+// State belongs to one player, so retries discard cooldowns and pending effects.
+class Timers {
+  combat = 0
+  ranged = 0
+  surge = 0
+  elapsed = 0
+  quick = false
+}
+
+const states = new WeakMap<Player,Timers>()
+export function timers(player:Player) {
+  let state = states.get(player)
+  if (!state) states.set(player,state = new Timers())
+  return state
+}
+
+// The shared SDK marks Rapid Heal unavailable until a host supplies its
+// regeneration timing. Reset the countdown on both edges of a prayer flick.
+class DesktopRapidHeal extends RapidHeal {
+  override levelRequirement() { return 22 }
+  override tick() {
+    const wasActive = this.isActive
+    super.tick()
+    if (wasActive !== this.isActive) this.player.regenTimer.hitpoint = this.isActive ? 50 : 100
+    else if (this.isActive && this.player.regenTimer.hitpoint > 50) this.player.regenTimer.hitpoint = 50
+  }
+  constructor(private readonly player:Player) { super() }
+}
+
+export function enableRapidHeal(player:Player) {
+  const book = player.prayerController.prayers
+  const slot = book.findIndex(p=>p instanceof RapidHeal)
+  if (slot >= 0) book[slot] = new DesktopRapidHeal(player)
+}
+
+const melee = ['attack','strength','defence'] as const
+export class TimedPotion extends Potion {
+  constructor(readonly kind:'combat'|'ranged'|'surge') { super() }
+  get cacheItemId() { return {combat:23685,ranged:23733,surge:30875}[this.kind] }
+
+  override inventoryLeftClick(player:Player) {
+    if (this.kind === 'surge' ? timers(player).surge > 0 || player.currentStats.specialAttack >= 100
+        : player.currentStats.hitpoint <= 10) return
+    super.inventoryLeftClick(player)
+  }
+
+  override drink(player:Player) {
+    super.drink(player)
+    const stats = player.currentStats
+    timers(player)[this.kind] = 500
+    if (this.kind === 'surge') {
+      stats.specialAttack = Math.min(100,stats.specialAttack+25)
+      sound(6182)
+    } else {
+      stats.hitpoint -= 10
+      if (this.kind === 'ranged') stats.range = player.stats.range + Math.floor(player.stats.range*.1)+4
+      else for (const stat of melee) stats[stat] = player.stats[stat] + Math.floor(player.stats[stat]*.15)+5
+      sound(510,20)
+    }
+  }
+}
+
+// Run before the SDK applies queued drinks. A fresh dose reports 500 on its first tick.
+export function advanceTimers(player:Player) {
+  const state = timers(player)
+  if (state.surge) state.surge--
+  if (state.combat > 0 && --state.combat === 0) {
+    for (const stat of melee) player.currentStats[stat] = Math.min(player.stats[stat],player.currentStats[stat])
+  }
+  if (state.ranged > 0 && --state.ranged === 0) {
+    player.currentStats.range = Math.min(player.stats.range,player.currentStats.range)
+  }
+  if (++state.elapsed % 100 === 0) {
+    for (const stat of [...melee,'range','magic'] as const) {
+      const diff = player.currentStats[stat]-player.stats[stat]
+      if (diff > 0 && (stat === 'range' ? state.ranged : stat !== 'magic' && state.combat)) continue
+      player.currentStats[stat] -= Math.sign(diff)
+    }
+  }
+  if (player.eats.currentPotion) sound(2401)
+}
+
+// Variable sound records (ID and client-cycle delay), then a fixed 14-byte trailer.
+export function effects(player:Player,spot:number) {
+  const state = timers(player)
+  const words = sounds.splice(0,2*50)
+  sounds.length = 0
+  return [...words,words.length/2,state.combat,state.ranged,Math.ceil(state.surge/10),
+    player.currentStats.specialAttack,Number(player.useSpecialAttack) | Number(state.quick)<<1,spot]
+}

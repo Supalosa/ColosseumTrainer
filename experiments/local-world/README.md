@@ -33,12 +33,21 @@ such as draw distance remain editable. The GPU on/off switch stays locked
 because destroying the graphics context can crash the CheerpJ display.
 Close the tab to release it.
 
+The sidebar uses RuneLite's normal plugin defaults and saved settings.
+Search for **Animation Smoothing** and flip its switch to enable it.
+Plugins that rely on online services, such as Hiscores, cannot fetch data
+in this session. The launcher does not load external Plugin Hub plugins.
+
 ### How world entry works
 
 1. `desktop/OfflineDesktop.java` replaces RuneLite's network-dependent
    launcher. It supplies local parameters and initializes RuneLite's Guice
-   module, ClientUI, 17 bundled plugins and the original game thread. Neither
-   client JAR is patched. `LockedGpu.java` uses RuneLite's GPU renderer with
+   module, ClientUI and the original game thread. At build time,
+   `desktop/tools/PluginIndex.java` discovers the bundled plugins in the
+   client JAR. RuneLite 1.13.1 registers all 129 standard plugins. Its
+   developer-only Developer Tools plugin needs classes absent from the
+   release API JAR. Neither client JAR is patched.
+   `LockedGpu.java` uses RuneLite's GPU renderer with
    lifecycle overrides and disables its switches in the list and settings.
 2. `desktop/pack.py` reads the disk store at
    `../../../osrs-sdk/.cache-render/openrs2/2671/cache` (override with
@@ -110,7 +119,8 @@ After Java or page changes run `bash desktop/compile.sh`. Rebuild the worker
 with `node build-worker.cjs`. Use the worker check for a deterministic
 offline simulation. With the local server running, use the browser checks
 to verify the native HUD, running, equipment, food, prayers, GPU lock,
-title-screen sign-in guard and plugin settings. The startup check uses a fresh
+title-screen sign-in guard, Animation Smoothing and plugin settings.
+The startup check uses a fresh
 Chromium profile and reloads once to detect repeated asset transfers.
 
 ```sh

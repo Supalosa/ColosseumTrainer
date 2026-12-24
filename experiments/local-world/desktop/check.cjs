@@ -28,7 +28,7 @@ async function check() {
     page.on('pageerror', e => unexpected.push(e.message))
     page.on('console', m => {
       if (m.text().startsWith('[desktop]')) console.log(m.text())
-      if (/Client error|Unable to start plugin|Exception in thread|Assertion failed/.test(m.text()))
+      if (/Client error|Unable to start plugin|Error instantiating plugin|Uncaught exception in event subscriber|Exception in thread|Assertion failed/.test(m.text()))
         unexpected.push(m.text().slice(0, 300))
     })
     await page.goto(origin + '/desktop.html' + (title ? '?title=1' : ''))
@@ -51,7 +51,7 @@ async function check() {
       assert.match(await read(), state)
     }
     await waitFor(state, 300000)
-    assert.match(await read(), /cache=[1-9]\d* plugins=17/)
+    assert.match(await read(), /cache=[1-9]\d* plugins=129 smoothing=false/)
     for (const file of ['/desktop/cache.pack','/client-1.13.1.jar','/injected-client-1.13.1.jar'])
       assert(local.has(file), 'Missing ' + file)
     for (const file of ['/native.jar','/viewport.js','/three.module.min.js','/region.pack','/player.bin'])
@@ -61,15 +61,26 @@ async function check() {
     // On a cold profile the scene and inventory models arrive after LOGGED_IN.
     if (!title) await waitFor(/server=[1-9]\d+ /)
     await capture('')
+    // Verify RuneLite installs and removes the actual interpolation filter.
+    await page.mouse.click(1089,381)
+    await waitFor(/smoothing=true /)
+    await advance()
+    await page.mouse.click(1089,381)
+    await waitFor(/smoothing=false /)
+    // Find GPU through RuneLite's own search.
+    await page.mouse.click(950,262)
+    await page.keyboard.type('gpu',{delay:100})
+    await advance()
+    await capture('-gpu-search')
     // Attempt to disable GPU and check the plugin and the game stay active.
-    await page.mouse.click(1089,431)
+    await page.mouse.click(1089,306)
     await advance()
     // Swing renders inside CheerpJ's display. Compare just the labels and
     // digits, away from the pointer, focus border and animated game canvas.
     const labels = () => page.screenshot({clip:{x:905,y:288,width:95,height:110}})
     const distance = () => page.screenshot({clip:{x:1050,y:286,width:18,height:13}})
     const list = await labels()
-    await page.mouse.click(1058,431) // GPU gear
+    await page.mouse.click(1058,306) // GPU gear
     await advance()
     assert(!(await labels()).equals(list), 'GPU settings did not open')
     const before = await distance()
@@ -133,7 +144,7 @@ async function check() {
       await click(566,124)
       await waitFor(/run=0 /)
     }
-    await page.mouse.click(1132,259) // Notes
+    await page.mouse.click(1132,233) // XP Tracker
     await waitFor(/settings=false gpu=true/)
     await page.mouse.click(1132,207) // Configuration
     await waitFor(state)

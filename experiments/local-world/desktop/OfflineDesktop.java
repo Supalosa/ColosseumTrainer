@@ -80,27 +80,20 @@ public final class OfflineDesktop implements ClientConfiguration {
         var bus=injector.getInstance(EventBus.class);
         plugins=injector.getInstance(PluginManager.class);
         stage("Loading plugins");
-        // Only bundled plugins that can be used without a RuneLite account,
-        // plugin hub, world list, or hiscores. Use the stock Guice modules.
-        plugins.loadPlugins(List.of(
-            ConfigPlugin.class,
-            net.runelite.client.plugins.antidrag.AntiDragPlugin.class,
-            net.runelite.client.plugins.camera.CameraPlugin.class,
-            net.runelite.client.plugins.entityhider.EntityHiderPlugin.class,
-            net.runelite.client.plugins.fps.FpsPlugin.class,
-            net.runelite.client.plugins.groundmarkers.GroundMarkerPlugin.class,
-            net.runelite.client.plugins.inventorygrid.InventoryGridPlugin.class,
-            net.runelite.client.plugins.inventorytags.InventoryTagsPlugin.class,
-            net.runelite.client.plugins.keyremapping.KeyRemappingPlugin.class,
-            net.runelite.client.plugins.minimap.MinimapPlugin.class,
-            net.runelite.client.plugins.mousehighlight.MouseHighlightPlugin.class,
-            net.runelite.client.plugins.notes.NotesPlugin.class,
-            net.runelite.client.plugins.npchighlight.NpcIndicatorsPlugin.class,
-            net.runelite.client.plugins.prayer.PrayerPlugin.class,
-            net.runelite.client.plugins.skillcalculator.SkillCalculatorPlugin.class,
-            net.runelite.client.plugins.tileindicators.TileIndicatorsPlugin.class
-        ),null);
+        // Build the index on disk, avoiding a full classpath scan in CheerpJ.
+        // Keep RuneLite's own dependency ordering and descriptor checks.
+        List<Class<?>> builtins = new ArrayList<>();
+        try (var input = OfflineDesktop.class.getResourceAsStream("/builtin-plugins.txt");
+             var reader = new BufferedReader(new InputStreamReader(input, java.nio.charset.StandardCharsets.UTF_8))) {
+            String name;
+            while ((name = reader.readLine()) != null) {
+                Class<?> type = Class.forName(name, false, OfflineDesktop.class.getClassLoader());
+                if (type != net.runelite.client.plugins.gpu.GpuPlugin.class) builtins.add(type);
+            }
+        }
+        plugins.loadPlugins(builtins,null);
         LockedGpu.install(plugins);
+        stage("Loaded "+plugins.getPlugins().size()+" plugins");
         plugins.loadDefaultPluginConfiguration(null);
         var ui=injector.getInstance(ClientUI.class);
         stage("Opening RuneLite");
@@ -165,7 +158,8 @@ public final class OfflineDesktop implements ClientConfiguration {
         boolean gpu=game.isGpu() && renderer instanceof LockedGpu && plugins.isPluginActive((LockedGpu)renderer);
         if (world != null && world.ready && !gpu) return "Failed to initialize RuneLite GPU";
         return game.getGameState()+" cycle="+game.getGameCycle()+" cache="+cache.requests
-            +" plugins="+plugins.getPlugins().size()+" screen="+game.getLoginIndex()
+            +" plugins="+plugins.getPlugins().size()+" smoothing="+(game.getAnimationInterpolationFilter()!=null)
+            +" screen="+game.getLoginIndex()
             +" settings="+(settings!=null && settings.getPanel().isShowing())
             +" gpu="+gpu
             +(world==null ? "" : " ready="+world.ready+" root="+(world.ready ? game.getTopLevelInterfaceId() : -1)

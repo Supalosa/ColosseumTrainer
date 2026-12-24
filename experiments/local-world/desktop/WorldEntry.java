@@ -28,7 +28,10 @@ final class WorldEntry {
 
         // Match the original client's successful session setup after its
         // first read. The session already owns an in-memory packet writer.
-        client.dz = 1756482021; // local slot 1, encoded by this client build
+        // Stable local identity for RuneLite's per-player plugin settings.
+        // Revision 241 encodes account ID 1 and player slot 1 separately.
+        game.qi = 2280055478350453875L;
+        client.dz = 1756482021;
         client.lf.ac(671615701);
         dx.ad((byte) -29);     // reset session state, widgets and player list
         client.dr.az(packet, (byte) 44);

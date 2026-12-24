@@ -41,6 +41,9 @@ public final class WorldSession {
             int tail = frame.length - 58;
             int end = tail - (tick == 0 ? 22*7 : 0);
             if (end < 115) throw new IllegalArgumentException("Short local tick");
+            // StatChanged subscribers (e.g. Agility) expect a local player
+            // with a world location when the first skill updates arrive.
+            deliver(jc.bx, Arrays.copyOfRange(frame,112,end));
             if (tick == 0) {
                 for (int init = end; init < tail; init += 7)
                     deliver(jc.ea, Arrays.copyOfRange(frame,init,init+7));
@@ -58,7 +61,6 @@ public final class WorldSession {
                 weapon = equipped;
                 GameInterfaces.weaponChanged(game,this,weapon);
             }
-            deliver(jc.bx, Arrays.copyOfRange(frame,112,end));
             deliver(jc.aq, new byte[0]); // Native end-of-tick event for RuneLite.
             tick++;
             lastTick = frame;

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://cjrtnc.leaningtech.com blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>RuneLite · Offline</title>
+<style>
+body{margin:0;color:#bbb;background:#181818;font:13px system-ui;min-width:1060px}
+header{display:flex;height:40px;align-items:center;padding:0 16px;gap:16px;background:#242424;white-space:nowrap}
+strong{color:#ffca61}#status{margin-right:auto}a{color:#ddd}#screen{position:relative}
+#loading{position:absolute;inset:40px 0 0;display:grid;align-content:center;justify-items:center;
+  gap:16px;pointer-events:none;z-index:10000;background:#181818}
+progress{accent-color:#de921b;width:300px}
+</style>
+<header><strong>RuneLite · Offline</strong><span id="status">Starting CheerpJ…</span>
+<span>Sign-in disabled</span><a href="/?gpu=1">Colosseum demo</a></header>
+<div id="screen"></div>
+<div id="loading"><strong>RuneLite</strong><progress></progress><span>Starting the Java runtime…</span></div>
+<script src="https://cjrtnc.leaningtech.com/5.1/loader.js"></script>
+<script type="module">
+const label=document.querySelector('#status')
+const loading=document.querySelector('#loading')
+function report(message) {
+  label.textContent=message
+  loading.querySelector('span').textContent=message
+}
+async function readClasspath(path) {
+  const response=await fetch(path)
+  if(!response.ok) throw new Error('Missing '+path+'. Run bash desktop/build.sh')
+  return (await response.text()).trim().split('\n')
+}
+try {
+  await cheerpjInit({version:17,enableX11:true,javaProperties:['user.home=/files/desktop','runelite.rlawtpath=/app/wasm/librlawt.so'],
+    libraries:{'liblwjgl.so':'/app/wasm/liblwjgl.so','liblwjgl_opengl.so':'/app/wasm/liblwjgl_opengl.so',
+      'libGL.so.1':'/app/wasm/libgl3.so','libX11.so.6':'/app/wasm/libX11.so'}})
+  report('Loading RuneLite 1.13.1…')
+  await cheerpjCreateDisplay(Math.max(1060,innerWidth),Math.max(590,innerHeight-40),document.querySelector('#screen'))
+  const cp = await Promise.all(['jars.txt','desktop/jars.txt'].map(readClasspath))
+  const lib=await cheerpjRunLibrary(cp.flat().map(f=>'/app/'+f).join(':'))
+  const OfflineDesktop=await lib.OfflineDesktop
+  const app=await new OfflineDesktop()
+  report('Starting client and plugins…')
+  await app.start()
+  loading.remove()
+  for (;;) {
+    const status=await app.status()
+    label.title=status
+    label.dataset.state=status.split(' ')[0]
+    if(status.startsWith('Failed')) throw new Error(status)
+    const count=Number(status.match(/cache=(\d+)/)[1]).toLocaleString()
+    label.textContent=status.startsWith('LOGIN_SCREEN') ? 'Login screen · Local cache' : 'Reading local cache · '+count+' requests'
+    await new Promise(resolve=>setTimeout(resolve,750))
+  }
+} catch(e) {
+  loading.remove()
+  label.dataset.state='Failed'
+  label.textContent='Failed '+await e.toString()
+  console.error(label.textContent)
+  if(e.printStackTrace) await e.printStackTrace()
+}
+</script>

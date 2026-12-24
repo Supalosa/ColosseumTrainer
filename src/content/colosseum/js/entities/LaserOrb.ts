@@ -61,10 +61,9 @@ const pickLocation = (edge: Edge): Location => {
   return { x, y };
 };
 
-// Keep the first pass deliberately simple: each placed cache graphic starts
-// two client cycles (about 40ms) after the prior tile, producing a slow sweep
-// from the firing orb across the arena.
-const VERTICAL_LASER_TILE_DELAY = 2;
+// Start each tile three client cycles (60 ms) after the prior tile, matching
+// the firing graphic's visible travel window across one tile.
+const VERTICAL_LASER_TILE_DELAY = 3;
 // The orb's game-tick firing window starts the cache charge graphic first;
 // begin the attack graphic roughly three game ticks later (90 client cycles),
 // matching the old custom beam's first visible firing frame.
@@ -75,21 +74,22 @@ const LASER_LENGTH = {
 };
 
 const LASER_SPOT_ANIMS: { [edge in Edge]: { charge: number; fire: number } } = {
+  // Definitions describe travel direction, opposite to the firing orb's edge.
   [Edge.SOUTH]: {
-    charge: COLOSSEUM_ASSETS.spotAnims.laserSouthCharge.id,
-    fire: COLOSSEUM_ASSETS.spotAnims.laserSouthFire.id,
-  },
-  [Edge.WEST]: {
-    charge: COLOSSEUM_ASSETS.spotAnims.laserWestCharge.id,
-    fire: COLOSSEUM_ASSETS.spotAnims.laserWestFire.id,
-  },
-  [Edge.NORTH]: {
     charge: COLOSSEUM_ASSETS.spotAnims.laserNorthCharge.id,
     fire: COLOSSEUM_ASSETS.spotAnims.laserNorthFire.id,
   },
-  [Edge.EAST]: {
+  [Edge.WEST]: {
     charge: COLOSSEUM_ASSETS.spotAnims.laserEastCharge.id,
     fire: COLOSSEUM_ASSETS.spotAnims.laserEastFire.id,
+  },
+  [Edge.NORTH]: {
+    charge: COLOSSEUM_ASSETS.spotAnims.laserSouthCharge.id,
+    fire: COLOSSEUM_ASSETS.spotAnims.laserSouthFire.id,
+  },
+  [Edge.EAST]: {
+    charge: COLOSSEUM_ASSETS.spotAnims.laserWestCharge.id,
+    fire: COLOSSEUM_ASSETS.spotAnims.laserWestFire.id,
   },
 };
 

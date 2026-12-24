@@ -1,6 +1,130 @@
 # Fortis Colosseum in the Java client
 
-From this directory, run the following with Node 20 and a JDK (tested with JDK 21).
+## RuneLite desktop and the original game loop
+
+Build from this directory with Node 20, Python 3, a JDK (tested with JDK 21),
+the trainer's npm dependencies, and the adjacent `osrs-sdk` checkout with
+its dependencies installed. The local RuneLite 1.13.1 JARs are in the
+sibling `runelite-repository2` directory. Pass its absolute path as the
+first argument to the build script to use another copy.
+
+```sh
+bash desktop/build.sh
+node serve.cjs
+```
+
+Open [RuneLite in Chromium](http://127.0.0.1:8128/desktop.html). Allow a
+few minutes for the first load. The client enters Fortis automatically
+with a local player named Trainer. [Title screen](http://127.0.0.1:8128/desktop.html?title=1)
+opens the same client without a session. Both paths disable account login.
+
+Click the floor or minimap to move. Toggle the boot orb to run. Use the
+scroll wheel to zoom and the arrow keys to turn the camera. Click a shark
+to eat, or try Protect from Melee on the prayer tab. The second inventory
+row has a Twisted bow, Dragon defender, Amulet of fury and Blade of saeldor.
+Click a piece to equip it, or click a worn item to put it back in the
+inventory. Equipping a two-handed weapon also removes the defender.
+
+The client renders the fixed 765×503 layout inside the RuneLite window.
+The launcher loads RuneLite's own 16-point `runescape.ttf` directly from
+the JAR so CheerpJ doesn't substitute another font. Click the gear beside a plugin
+to edit its settings and the back arrow to return to the list. GPU settings
+such as draw distance remain editable. The GPU on/off switch stays locked
+because destroying the graphics context can crash the CheerpJ display.
+Close the tab to release it.
+
+### How world entry works
+
+1. `desktop/OfflineDesktop.java` replaces RuneLite's network-dependent
+   launcher. It supplies local parameters and initializes RuneLite's Guice
+   module, ClientUI, 17 bundled plugins and the original game thread. Neither
+   client JAR is patched. `LockedGpu.java` uses RuneLite's GPU renderer with
+   lifecycle overrides and disables its switches in the list and settings.
+2. `desktop/pack.py` reads the disk store at
+   `../../../osrs-sdk/.cache-render/openrs2/2671/cache` (override with
+   `DESKTOP_CACHE`). `CacheSocket.java` answers JS5 requests from the
+   local indexed pack. Keep the generated 183 MiB pack private. This
+   revision 240 cache loads in the revision 241 client. RuneLite warns
+   about mismatched overlays for scripts 84 and 223 and uses cache scripts.
+3. Each tab runs `server.js?desktop` in a dedicated Web Worker. The
+   `osrs-sdk` world supplies the spawn and initial state, then ticks every
+   600 ms once the native UI is ready. `LocalWorld.java` runs on the
+   client thread. At the title screen, `WorldEntry.java` hands the local
+   spawn and normal region rebuild to the client's post-login routines.
+   The client loads the nine map squares around 7216, builds the scene
+   and transitions to LOGGED_IN itself.
+4. `WorldTransport.java` provides an in-memory socket. `WorldSession.java`
+   supplies the individual packet types, lengths and bodies to the original
+   handlers. The first player update supplies equipment and appearance.
+   `GameInterfaces.java` sends the fixed layout (548), all 14 tabs, chatbox
+   and minimap via the native interface resync handler. The client runs its
+   widget scripts, animates the player and interpolates movement.
+5. `ClientActions.java` reads the client's typed movement and widget packets
+   as the packet writer queues them. It translates recognized fields into
+   worker commands. The in-memory socket discards the combined byte stream.
+   `desktop/worker.ts` applies actions to the SDK player and includes changed
+   gear, appearance, prayer state, movement and energy in the tick response.
+   Inventory and equipment clicks are checked against the current loadout.
+
+The worker uses the SDK's `World.tickWorld()` loop and a small `Arena`
+region in `server.ts` with the trainer's collision data. The full trainer
+encounter scripts and combat waves aren't loaded. This single-player
+session also omits social features, accounts, chat delivery and general
+item and spell interactions.
+
+No live game connection or credentials are used. RuneLite HTTP calls fail
+locally, so prices and stats can produce warnings. Browser audio was
+unavailable in testing. See the hosting notes below for the external
+CheerpJ runtime and initial GPU library download.
+
+### Startup cache
+
+The desktop build copies `client-1.13.1.jar` and the other JARs from
+`runelite-repository2`. The browser reads them from the local server.
+On the first visit it also loads a 40 MiB `cache.seed` containing startup
+archives. CheerpJ stores these in the client's normal disk cache under
+`/files/desktop`. The launcher replaces the seed when its contents change
+and leaves preferences and plugin settings alone.
+
+`desktop/assets.mjs` stores the JARs, `cache.idx` and the 256 KiB pages
+of `cache.pack` that the client reads in browser Cache Storage. Each load
+checks `desktop/assets.json` for changed content hashes. Recompiling the
+launcher preserves unchanged assets. Clearing site data or switching
+origins resets this benefit. When storage is unavailable the browser can
+still read the assets from localhost.
+
+The header shows how many bytes of these assets came from browser Cache
+Storage and how many came from localhost. It excludes the Java runtime
+and reads from the client's disk cache. The archive count measures in-tab
+JS5 requests. New areas and background loading can fetch additional pages.
+
+To try a matching revision 241 disk store, set `DESKTOP_CACHE` to the
+directory containing `main_file_cache.dat2` and the indexes and run
+`bash desktop/build.sh`. Run the desktop checks below before switching
+the default. Interface IDs and menu actions depend on the cache version.
+The build reads the source store without modifying it.
+
+### Desktop checks
+
+After Java or page changes run `bash desktop/compile.sh`. Rebuild the worker
+with `node build-worker.cjs`. Use the worker check for a deterministic
+offline simulation. With the local server running, use the browser checks
+to verify the native HUD, running, equipment, food, prayers, GPU lock,
+title-screen sign-in guard and plugin settings. The startup check uses a fresh
+Chromium profile and reloads once to detect repeated asset transfers.
+
+```sh
+node desktop/check-worker.cjs
+export PLAYWRIGHT_MODULE="$PWD/../../../arena-visual-check/node_modules/playwright"
+node desktop/check-startup.cjs
+node desktop/check.cjs
+node desktop/check.cjs --title
+```
+
+## Earlier Colosseum prototype
+
+Both pages can be built into the same `out/` and served together.
+The earlier prototype has its own renderer setup and limited control bar.
 
 ```sh
 bash build.sh
@@ -14,50 +138,7 @@ Use Hit −12, Eat shark and Protect melee to exercise the simulation.
 Hover over the control hints for decoded stats, packet counts, target tile
 and the actor's interpolated location in client units.
 
-## RuneLite desktop and the original game loop
-
-Open [the separate desktop page](http://127.0.0.1:8128/desktop.html) to
-see the game's own title screen in the RuneLite window. Build it from this
-directory with Python 3, the JDK and the local JARs described below. The
-same server can host both builds at once.
-
-```sh
-bash desktop/build.sh
-node serve.cjs
-```
-
-Allow one to two minutes on first load. The desktop build uses the disk store in
-`../../../osrs-sdk/.cache-render/openrs2/2671/cache` (override with
-`DESKTOP_CACHE`). This cache is revision 240, close enough for the revision
-241 injected client to reach its title screen. In-game compatibility has
-yet to be verified. Keep the generated 183 MiB archive pack private.
-
-- `desktop/OfflineDesktop.java` replaces the network-dependent launcher.
-  It supplies local applet parameters, instantiates RuneLite's Guice module,
-  ClientUI and PluginManager and starts the original client's own thread.
-  Startup waits for the local archive socket and the UI. The injected client
-  and RuneLite JARs are unchanged. The page loads 17 bundled plugins and
-  opens RuneLite's configuration panel. A basic Swing toggle delegate
-  works around a CheerpJ issue in the FlatLaf button skin.
-- `desktop/pack.py` reads the store and builds indexed JS5 responses.
-  `desktop/CacheSocket.java` serves the requested archive groups in memory
-  from local byte ranges. No JS5 service or game server runs on the host.
-  CheerpJ runtime delivery and self-hosting are described below.
-- Sign-in is disabled. The game consumes no credentials. RuneLite's HTTP
-  requests are rejected locally, so item prices and stats can log warnings.
-  Audio is unavailable in the tested browser. RuneLite's sidebar remains
-  interactive. The desktop path has no worker session, region rebuild or
-  server-supplied interface layout yet. The Colosseum page separately
-  exercises the local worker and native packet handlers.
-
-To check startup, advancing client cycles, the sign-in guard and sidebar
-interaction in a fresh Chromium profile, run this while serving the page.
-
-```sh
-PLAYWRIGHT_MODULE="$PWD/../../../arena-visual-check/node_modules/playwright" node desktop/check.cjs
-```
-
-## Inputs
+### Prototype inputs
 
 - The trainer's installed dependencies and generated `public/osrs-assets` for
   the equipped player. The sibling `osrs-sdk` checkout provides its pose loader.
@@ -68,17 +149,19 @@ PLAYWRIGHT_MODULE="$PWD/../../../arena-visual-check/node_modules/playwright" nod
 - The sibling `osrscachereader` and `Old-School-RuneScape-Cache-Tools/lib`
   directories. Override with `OSRS_CACHE_READER_PATH` and `CACHE_LIB_DIR`.
 
+## Hosting both builds
+
 Keep the generated `out/` private. It contains client binaries and cache assets.
 The server listens on localhost and supports byte ranges. The page downloads
 CheerpJ 5.1 from Leaning Technologies. It requires no browser extension or
 local JVM on the viewing device. For a self-hosted CheerpJ 5.1 distribution,
 set `CHEERPJ_HOME` to its public web directory containing `loader.js` before
 starting serve.cjs. This option serves the runtime at /runtime and removes
-the external runtime origin from the native page's connection policy. It
+the external runtime origin from each Java page's connection policy. It
 requires a distribution configured for local hosting. Only the hosted
 runtime was available for the Chromium tests.
 
-## Colosseum browser-local session
+## Prototype browser-local session
 
 The Java client JARs are unchanged. There is no account, world selection,
 remote game connection or JS5 connection. Each tab owns a dedicated worker.
@@ -118,17 +201,7 @@ worker currently accepts semantic commands from the demo camera and header.
 Native outbound socket writes fail closed. Only one local walking player,
 a single region, four sharks and Protect from Melee are modelled.
 
-For further migration, first supply the region loader with revision-compatible
-local archives and validate the base coordinates, collision and player list
-before handing over scene creation. Next supply appearance, equipment and
-sequence definitions so the client can build and animate its own player
-model. The interface loader needs matching widgets, scripts, fonts, sprites
-and item definitions before it can open native inventory and prayer tabs.
-Route menu actions into the worker as those interfaces come online. Keep
-the network-free session test and eliminate each corresponding demo control
-after its native replacement passes the same assertions.
-
-## Rendering and simulation
+### Prototype rendering and simulation
 
 - `nativeprobe/prepare-cache.sh` reads the local disk cache with the supplied
   key for region 7216. It packs raw map, location, material, object definition
@@ -181,9 +254,9 @@ or the old scene mesh. A CheerpJ class-loader JIT warning occurred during
 testing without preventing rendering. For comparison the earlier WebGL
 experiment can be built with `BUILD_WEBGL=1 bash build.sh` at `/webgl.html`.
 
-## GPU rendering
+## GPU rendering in the earlier prototype
 
-The default page starts in software mode. Click GPU under Follow player in the
+The earlier prototype at `/native.html` starts in software mode. Click GPU under Follow player in the
 sidebar. Open http://127.0.0.1:8128/?gpu=1 to start with GPU enabled, or
 http://127.0.0.1:8128/?gpu=force to lock it on and report a startup failure
 if the GPU plugin cannot initialize. The header shows the current renderer.

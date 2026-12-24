@@ -1,5 +1,6 @@
 import java.io.*;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.nio.ByteBuffer;
 import java.nio.file.*;
 
@@ -7,12 +8,19 @@ import java.nio.file.*;
 final class CacheSocket extends uu {
     private final ArrayDeque<ByteBuffer> replies = new ArrayDeque<>();
     private final RandomAccessFile pack;
+    private final int pageSize;
+    private final HashMap<Integer,byte[]> pages = new HashMap<>();
     private final int[][] offsets = new int[256][], sizes = new int[256][];
     private int available;
     volatile int requests;
     volatile String failure;
+    // Plain JVM tests can still use the original random-access disk store.
     CacheSocket(String root) throws IOException {
-        pack=new RandomAccessFile(root+"/cache.pack","r");
+        this(root,0);
+    }
+    CacheSocket(String root,int pageSize) throws IOException {
+        this.pageSize=pageSize;
+        pack=pageSize==0 ? new RandomAccessFile(root+"/cache.pack","r") : null;
         var table=ByteBuffer.wrap(Files.readAllBytes(Path.of(root,"cache.idx")));
         while(table.hasRemaining()){
             int id=table.getInt(), archive=id>>>16, group=id&65535;
@@ -25,6 +33,33 @@ final class CacheSocket extends uu {
         }
     }
 
+    private static native byte[] readPage(int index);
+
+    private void queue(int offset,int length) throws IOException {
+        if (pack!=null) {
+            byte[] response=new byte[length];
+            pack.seek(offset);
+            pack.readFully(response);
+            replies.add(ByteBuffer.wrap(response));
+            return;
+        }
+        // One JS call per unique page. JS5 chunks can span multiple pages.
+        while(length>0) {
+            int index=offset/pageSize, pos=offset%pageSize;
+            byte[] page=pages.get(index);
+            if (page==null) {
+                page=readPage(index);
+                if (page==null) throw new IOException("Unable to read cache page "+index);
+                pages.put(index,page);
+            }
+            int take=Math.min(length,page.length-pos);
+            if(take<=0) throw new EOFException("Short cache page "+index);
+            replies.add(ByteBuffer.wrap(page,pos,take));
+            offset+=take;
+            length-=take;
+        }
+    }
+
     public void as(byte[] b,int off,int n) throws IOException {
         if (n!=4) throw new IOException("Invalid archive request");
         if (b[off]!=0 && b[off]!=1) return; // client state notifications
@@ -33,11 +68,13 @@ final class CacheSocket extends uu {
             failure="Missing cache group "+a+"/"+g;
             throw new IOException(failure);
         }
-        byte[] response=new byte[sizes[a][g]];
-        pack.seek(offsets[a][g]);
-        pack.readFully(response);
-        replies.add(ByteBuffer.wrap(response));
-        available+=response.length;
+        try {
+            queue(offsets[a][g],sizes[a][g]);
+        } catch(IOException ex) {
+            failure=ex.toString();
+            throw ex;
+        }
+        available+=sizes[a][g];
         requests++;
     }
     public int ao(byte[] b,int off,int n) throws IOException {
@@ -77,6 +114,7 @@ final class CacheSocket extends uu {
     public void ad(){
         if(failure==null) failure="Archive stream closed";
         System.out.println("[cache] "+failure);
-        try {pack.close();} catch(IOException ignored){}
+        pages.clear();
+        if(pack!=null) try {pack.close();} catch(IOException ignored){}
     }
 }

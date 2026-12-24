@@ -8,7 +8,7 @@ esbuild.build({
   loader:{'.ogg':'empty','.png':'empty','.jpg':'empty','.svg':'empty'},
   define:{window:'self'},
   plugins:[{name:'headless',setup(build){
-    build.onResolve({filter:/\/(Input|Viewport|Trainer|ControlPanelController|XpDropController|MapController|ImageLoader|SoundCache|LoadoutRegistry|Button|Assets|CacheRenderModel|EmptyModel)$/},()=>({path:path.resolve('headless.ts')}))
+    build.onResolve({filter:/\/(Input|Viewport|Trainer|ControlPanelController|XpDropController|MapController|ImageLoader|SoundCache|LoadoutRegistry|Button|Assets|CacheRenderModel|GLTFModel|EmptyModel)$/},()=>({path:path.resolve('headless.ts')}))
     build.onResolve({filter:/^\.\.\/content$/},()=>({path:sdk+'/src/content/TileMarker.ts'}))
   }}]
 }).catch(()=>process.exitCode=1)

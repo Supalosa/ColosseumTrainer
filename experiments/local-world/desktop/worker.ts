@@ -1,0 +1,155 @@
+import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
+import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
+import { Equipment } from '../../../../osrs-sdk/src/sdk/Equipment'
+import { Shark } from '../../../../osrs-sdk/src/content/items/Shark'
+import { TorvaFullhelm } from '../../../../osrs-sdk/src/content/equipment/TorvaFullhelm'
+import { InfernalCape } from '../../../../osrs-sdk/src/content/equipment/InfernalCape'
+import { AmuletOfRancour } from '../../../../osrs-sdk/src/content/equipment/AmuletOfRancour'
+import { OathplateChest } from '../../../../osrs-sdk/src/content/equipment/OathplateChest'
+import { OathplateLegs } from '../../../../osrs-sdk/src/content/equipment/OathplateLegs'
+import { FerociousGloves } from '../../../../osrs-sdk/src/content/equipment/FerociousGloves'
+import { AvernicTreadsMax } from '../../../../osrs-sdk/src/content/equipment/AvernicTreadsMax'
+import { UltorRing } from '../../../../osrs-sdk/src/content/equipment/UltorRing'
+import { DragonArrows } from '../../../../osrs-sdk/src/content/equipment/DragonArrows'
+import { DragonDefender } from '../../../../osrs-sdk/src/content/equipment/DragonDefender'
+import { AmuletOfFury } from '../../../../osrs-sdk/src/content/equipment/AmuletOfFury'
+import { ScytheOfVitur } from '../../../../osrs-sdk/src/content/weapons/ScytheOfVitur'
+import { TwistedBow } from '../../../../osrs-sdk/src/content/weapons/TwistedBow'
+import { BladeOfSaeldor } from '../../../../osrs-sdk/src/content/weapons/BladeOfSaeldor'
+import { CACHE_ASSETS } from '../../../../osrs-sdk/src/assets/CacheAssets'
+import { container } from '../packets'
+
+// Keep equipment and its bonuses on the same SDK player that runs movement
+// and prayer drain. The first four inventory slots already contain sharks.
+export function desktopLoadout(player:Player) {
+  player.equipment = {
+    helmet:new TorvaFullhelm(), cape:new InfernalCape(), necklace:new AmuletOfRancour(),
+    weapon:new ScytheOfVitur(), chest:new OathplateChest(), legs:new OathplateLegs(),
+    gloves:new FerociousGloves(), feet:new AvernicTreadsMax(), ring:new UltorRing(), ammo:new DragonArrows()
+  }
+  player.inventory.splice(4,4,new TwistedBow(),new DragonDefender(),new AmuletOfFury(),new BladeOfSaeldor())
+  player.equipmentChanged()
+}
+
+export function itemId(item:Item|null|undefined):number {
+  if (!item) return 0
+  if (item instanceof Shark) return 385 // SDK food has no cacheItemId.
+  const id = item.cacheItemId
+  if (typeof id !== 'number') throw Error('Missing local item ID')
+  return id
+}
+
+// Appearance-only slots 6, 8 and 11 have no item container entry.
+const slots = ['helmet','cape','necklace','weapon','chest','offhand',null,
+  'legs',null,'gloves','feet',null,'ring','ammo'] as const
+
+type Action = {run?:boolean, prayer?:number, eat?:number, equip?:number, unequip?:number, item?:number}
+export function desktopAction(player:Player, data:Action) {
+  if (data.run === true) {
+    player.running = !player.running && player.currentStats.run > 0
+  } else if (Number.isInteger(data.prayer)) {
+    const name = prayers.find(([child]) => child === data.prayer)?.[1]
+    if (name) player.prayerController.findPrayerByName(name)?.toggle(player)
+  } else if (Number.isInteger(data.eat)) {
+    const food = player.inventory[data.eat]
+    if (food instanceof Shark) food.inventoryLeftClick(player)
+  } else if (Number.isInteger(data.equip)) {
+    const gear = player.inventory[data.equip]
+    // A second click in the same tick may refer to an already swapped item.
+    if (gear instanceof Equipment && itemId(gear) === data.item) gear.inventoryLeftClick(player)
+  } else if (Number.isInteger(data.unequip)) {
+    const slot = slots[data.unequip]
+    const gear = slot && player.equipment[slot]
+    if (gear && itemId(gear) === data.item) gear.unequip(player)
+  }
+}
+
+const animation = CACHE_ASSETS.playerAnimations
+const short = (value:number) => [value >> 8, value & 255]
+
+function appearance(overhead:number, equipment:number[]) {
+  // When armour comes off, send the default male identity kits instead
+  // of leaving an invisible head, torso, arms, legs, hands or feet.
+  const kit = [null,null,null,null,18,null,equipment[4] ? null : 26,
+    36,equipment[0] ? null : 0,33,42,equipment[0] ? null : 10]
+  const gear = equipment.slice(0,12).flatMap((item,i) =>
+    item ? short(2048+item) : kit[i] === null ? [0] : short(256+kit[i]))
+  const idle = equipment[3] === CACHE_ASSETS.items.scytheOfVitur.id ? animation.scytheIdle : animation.idle
+  const sequences = [idle.id, 823, animation.walk.id, animation.walkBack.id,
+    animation.strafeLeft.id, animation.strafeRight.id, animation.run.id]
+  return [
+    0, -1, overhead, // Male, no skull, current overhead prayer icon.
+    ...gear, ...new Array(12).fill(0), // Equipment, then cosmetic overrides.
+    0, 0, 0, 0, 0, ...sequences.flatMap(short),
+    ...new TextEncoder().encode('Trainer'), 0, 126, 0, 0, 0, // Name, combat, skill, visible.
+    0, 0, 0, 0, 0, 0 // No recolours, three empty action strings, default style.
+  ]
+}
+
+function initialState() {
+  const data:number[] = []
+  for (let skill=0; skill<24; skill++) {
+    if (skill===3 || skill===5) continue // HP and prayer already follow the SDK.
+    const xp = 13034431
+    data.push(xp, xp >> 8, xp >> 16, xp >> 24, 128+99, -skill, -99)
+  }
+  return data
+}
+
+// Index is the active-prayer bit in varp 83. Each entry maps the fixed
+// prayer book's component (group 541) to the corresponding SDK prayer.
+const prayers = [
+  [9,'Thick Skin'], [10,'Burst of Strength'], [11,'Clarity of Thought'],
+  [12,'Rock Skin'], [13,'Superhuman Strength'], [14,'Improved Reflexes'],
+  [15,'Rapid Restore'], [16,'Rapid Heal'], [17,'Protect Item'],
+  [18,'Steel Skin'], [19,'Ultimate Strength'], [20,'Incredible Reflexes'],
+  [21,'Protect from Magic'], [22,'Protect from Range'], [23,'Protect from Melee'],
+  [24,'Retribution'], [25,'Redemption'], [26,'Smite'],
+  [27,'Sharp Eye'], [30,'Mystic Will'], [28,'Hawk Eye'], [31,'Mystic Lore'],
+  [29,'Eagle Eye'], [32,'Mystic Might'], [33,'Rigour'], [34,'Chivalry'],
+  [35,'Piety'], [36,'Augury'], [37,'Preserve']
+] as const
+
+let previousOverhead:number|undefined
+let previousEquipment:number[] = []
+export function desktopTick(body:Uint8Array, player:Player, ate:boolean):Uint8Array {
+  let flags = 0
+  for (const prayer of player.prayerController.activePrayers()) {
+    const bit = prayers.findIndex(([,name]) => name === prayer.name)
+    if (bit >= 0) flags |= 1 << bit
+  }
+  body.set([flags >> 16, flags >> 24, flags, flags >> 8], 16)
+  const overhead = [14,13,12,15,17,16].findIndex(bit => flags & 1 << bit)
+  const equipment = slots.map(slot => slot ? itemId(player.equipment[slot]) : 0)
+  const movedTwo = (body[112] & 0x30) === 0x20
+  let mask = 0
+  const blocks:number[] = []
+  if (overhead !== previousOverhead || equipment.some((item,i) => item !== previousEquipment[i])) {
+    const model = appearance(overhead,equipment)
+    mask |= 2
+    blocks.push(-model.length, ...model.reverse())
+  }
+  if (movedTwo) {
+    // Revision 241 has a separate speed override for this step (mask
+    // 0x4000). The client reads a byte minus 128, and speed 2 is RUN.
+    mask |= 0x80
+    blocks.push(128+2)
+  }
+  if (ate) {
+    mask |= 64
+    blocks.push(animation.eat.id >> 8, animation.eat.id + 128, 128)
+  }
+  if (mask) {
+    body[112] = body[112] === 0 ? 0xc0 : body[112] | 0x40
+    if (movedTwo) blocks.unshift(0x40)
+    blocks.unshift(mask)
+  }
+  const extra = previousOverhead === undefined ? initialState() : []
+  previousOverhead = overhead
+  previousEquipment = equipment
+  // WorldSession slices these three packet bodies from the final 58 bytes
+  // of each tick and forwards only those that have changed since last tick.
+  return Uint8Array.from([...body, ...blocks, ...extra,
+    ...short(player.currentStats.run), ...container(94,equipment),
+    173+128,0,0,0,Number(player.running),0]) // VARP_LARGE 173, LE-add key + ME value.
+}

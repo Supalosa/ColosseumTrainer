@@ -1,3 +1,4 @@
+import {desktopTick,desktopAction,desktopLoadout,itemId} from "./desktop/worker"
 import {login,update} from "./packets"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
@@ -35,6 +36,8 @@ for(let x=0;x<52;x++) for(let y=0;y<52;y++)
   if(!self.walkable(x-24,y-24)) region.addEntity(new InvisibleMovementBlocker(region,{x,y}))
 const {player} = region.initialiseRegion()
 const melee = player.prayerController.prayers.find(p=>p instanceof ProtectMelee)
+const desktop = self.location?.search === '?desktop'
+if (desktop) desktopLoadout(player)
 let started = false
 self.onmessage = ({data})=>{
   if(data==='start' && !started){
@@ -46,6 +49,7 @@ self.onmessage = ({data})=>{
     const [x,z]=data.target
     if(self.walkable(x,z)) player.moveTo(x+24,z+24)
   } else if(data==='hit') player.currentStats.hitpoint = Math.max(1,player.currentStats.hitpoint-12)
+  else if(desktop) desktopAction(player,data)
   else if(data==='heal') player.inventory.find(Boolean)?.inventoryLeftClick(player)
   else if(data==='pray') melee.toggle(player)
 }
@@ -54,9 +58,11 @@ let previous = {...player.location}
 const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
 send(login(previous.x,previous.y))
 function tick() {
+  const ate = Boolean(player.eats.currentFood)
   world.tickWorld()
-  send(update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
-    player.currentStats.prayer,melee.isActive,player.inventory.map(Boolean)))
+  const body = update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
+    player.currentStats.prayer,melee.isActive,player.inventory.map(itemId))
+  send(desktop ? desktopTick(body,player,ate) : body)
   previous = {...player.location}
 }
 tick()

@@ -5,7 +5,6 @@ import net.runelite.api.Constants;
 import net.runelite.api.GameState;
 import net.runelite.api.Scene;
 import net.runelite.client.plugins.gpu.GpuPlugin;
-import net.runelite.client.plugins.gpu.GpuPluginConfig;
 import static org.lwjgl.opengl.GL33C.glBindVertexArray;
 
 /** Adapter for the pinned 1.13.10 top-level scene. RuneLite owns
@@ -27,7 +26,7 @@ final class WebGLZones {
     final WebGLAlpha alpha=new WebGLAlpha();
     private final GpuPlugin plugin;
     private final Client client;
-    private final GpuPluginConfig config;
+    private final WebGLSettings config;
     private final Field root, zones, ready, vao, levels, ids, starts, ends;
     private final Object[] registered = new Object[SIDE*SIDE];
     private Object[][] current;
@@ -35,12 +34,25 @@ final class WebGLZones {
     private int generation;
     private boolean drawing;
 
+    private boolean blending;
+
+    boolean renderAlpha(Scene scene,int x,int z,int level) throws IllegalAccessException {
+        if (drawing) finishPass();
+        if (active==scene && alpha.render(x,z,level)) {
+            blending=true;
+            return true;
+        }
+        finishPass();
+        return false;
+    }
+
     void finishPass() {
-        if (drawing) finish();
+        if (drawing || blending) finish();
+        blending=false;
         drawing=false;
     }
 
-    WebGLZones(GpuPlugin plugin, Client client, GpuPluginConfig config) throws ReflectiveOperationException {
+    WebGLZones(GpuPlugin plugin, Client client, WebGLSettings config) throws ReflectiveOperationException {
         this.plugin=plugin;
         this.client=client;
         this.config=config;
@@ -75,11 +87,11 @@ final class WebGLZones {
         active=null;
         Object context=root.get(plugin);
         if (context==null || client.getGameState()!=GameState.LOGGED_IN) return;
-        int id=begin(config.colorBlindMode().ordinal(),x,y,z,pitch,yaw,client.getViewportWidth(),
+        int id=begin(config.mode,x,y,z,pitch,yaw,client.getViewportWidth(),
             client.getViewportHeight(),client.getScale(),min,level,max,client.getSkyboxColor(),
-            config.fogDepth(),scene.getDrawDistance(),client.getExpandedMapLoading(),
-            (float)client.getTextureProvider().getBrightness(),config.smoothBanding()?0:1,
-            config.brightTextures()?1:0,client.getGameCycle(),config.colorBlindIntensity());
+            config.fog,scene.getDrawDistance(),client.getExpandedMapLoading(),
+            (float)client.getTextureProvider().getBrightness(),config.banding,
+            config.light,client.getGameCycle(),config.intensity);
         if (id==0) return;
         Object[][] next=(Object[][])zones.get(context);
         if (next!=current || id!=generation) {
@@ -97,6 +109,7 @@ final class WebGLZones {
     boolean active(Scene scene) { return active==scene; }
 
     boolean render(Scene scene,int x,int z) throws IllegalAccessException {
+        if (blending) finishPass();
         if (active!=scene) return false;
         Object zone=current[x][z];
         int key=x*SIDE+z;

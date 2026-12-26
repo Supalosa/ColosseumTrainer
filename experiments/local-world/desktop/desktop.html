@@ -140,7 +140,7 @@ const wasmGC=engine==='1' || (engine===null &&
   WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0,1,3,1,95,0)))
 const webglZones=params.get('renderer')==='webgl'
 const uncapped=params.get('uncapped')==='1'
-const profile=uncapped || params.get('profile')==='1'
+const profile=params.get('profile')==='1' || (uncapped && params.get('profile')!=='0')
 // Keep a short, local history for comparisons across the setup/combat boundary.
 if(profile) window.fortisFrames=[]
 const updateChart = profile && frameChart(document.querySelector('#frames'),window.fortisFrames)
@@ -281,7 +281,9 @@ try {
         reject(failure)
       }
       worker.onmessage=({data})=>{
-        const frame=btoa(String.fromCharCode(...data))
+        // Only the two login arguments and the JS library bridge need strings.
+        const login=!receiveFrame && inbox.length<2
+        const frame=wasmGC && !login ? data : btoa(String.fromCharCode(...data))
         if(receiveFrame) receiveFrame(frame)
         else {
           inbox.push(frame)
@@ -392,6 +394,7 @@ try {
         'fortis.fastMinimap='+(!!port && params.get('fastMinimap')!=='0'),
         'fortis.nativeWidgets='+(!!port && params.get('nativeWidgets')!=='0'),
         'fortis.warmPoses='+(wasmGC && !titleOnly && !freeRoam && params.get('warmPoses')!=='0'),
+        'fortis.verifyInterpolation='+(params.get('verifyInterpolation')==='1'),
         'fortis.actorUploads='+(params.get('uploads')!=='stock'),'fortis.verifyModels='+(params.get('uploads')==='verify'),
         'fortis.tileCache='+(params.get('tileCache')==='1' || (lite && params.get('tileCache')!=='0')),
         'fortis.webglAvailable='+Boolean(port),'fortis.webglZones='+Boolean(port && webglZones),'fortis.browser=true','fortis.gpuOnly='+gpuOnly,'fortis.wasmGC='+wasmGC,'fortis.browserUncapped='+uncapped,'fortis.profile='+profile,'fortis.lite='+lite,'fortis.combat='+combat,

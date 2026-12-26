@@ -112,6 +112,10 @@ plugin needs the original startup order on reload.
 
 The WasmGC launcher runs `WasmDesktop.main` and polls from Java. CheerpJ
 5.1 library mode stalled the client during repeated calls from JavaScript.
+After the two Base64 login arguments, WasmGC keeps worker snapshots
+binary and reads up to four bytes per native call. The JavaScript library
+engine still takes Base64 strings. Run `node desktop/check-wasm-bridge.mjs`
+to check queue order, partial words and text delivery.
 The bridge sends text and PCM through primitive callbacks and passes cache
 pages through temporary files after the usual browser integrity checks.
 The bridge mounts verified pages immediately and polls only for pending reads.
@@ -266,14 +270,14 @@ because destroying the graphics context can crash the CheerpJ display.
 Close the tab to release it.
 
 [Lite mode](http://127.0.0.1:8128/desktop.html?plugins=lite&profile=1) loads
-the 16 plugins in `desktop/lite-plugins.txt` plus the shared GPU
+the 17 plugins in `desktop/lite-plugins.txt`, including Animation Smoothing, plus the shared GPU
 renderer and GPU (WebGL) switch. An explicitly enabled Stretched Mode also loads in Lite. This reduces per-frame plugin work in combat. Bundled plugins outside
 that list are unavailable in Lite mode. Remove `plugins=lite` to restore the full
 sidebar. Switching modes leaves saved plugin preferences in place.
 
 [Combat preset](http://127.0.0.1:8128/desktop.html?plugins=combat)
-loads the Lite set plus Stretched Mode, Item Stats, Status Bars, Boosts Information and
-Animation Smoothing. The 23 plugins include both GPU entries. RuneLite
+loads the Lite set plus Stretched Mode, Item Stats, Status Bars and
+Boosts Information. The 23 plugins include both GPU entries. RuneLite
 still uses your saved settings for these plugins. Remove `plugins=combat`
 to restore the full plugin list.
 
@@ -303,13 +307,24 @@ the AWT swap. Nested world views and model skyboxes need RuneLite support.
   The build extracts the scene shaders from the pinned 1.13.10 JAR. HSL
   interpolation matches CheerpJ's `noperspective` extension and centroid
   fallback. `WebGLZones.java` registers live static vertex arrays on demand.
+  On the single-threaded WasmGC path, `ZoneFrustum.java` uses RuneLite's
+  zone visibility hook to reject static bounds beyond the camera's four
+  side planes. Zones with dynamic or temporary objects keep the original
+  visibility test, as do all remaining candidates.
 * `WebGLModels.java` batches the active portions of posed model arrays after
   plugin filtering. WasmGC cannot give a custom native a Java array. A marked
   LWJGL buffer transfer exposes a direct typed view for the duration of
   the call. `dynamic.ts` consumes it before the raw data reaches the GPU.
   `models.ts` projects and sorts faces, computes UVs and packs vertices.
-  Identical camera and model packets reuse the last uploaded streams.
+  Models entirely outside one side of the viewport skip face sorting and
+  upload. Visibility uses the scene projection, so zoom and resize invalidate
+  any cached draw ranges. Identical camera and model packets reuse the last
+  uploaded streams.
   `alpha.ts` merges dynamic ranges and static scenery in depth order.
+  It retains up to 128 index buffers for transparent scenery. Reuse requires
+  the same ordered set of visible models and the same sorting mode. Nearby
+  models also require matching camera angles. Check `reusedOrders` and
+  `uploadedOrders` on `window.fortisWebGL` for cumulative counts.
 * The regular RuneLite overlay renderer still calls each plugin's
   `Overlay.render(Graphics2D)` on `ABOVE_SCENE`. The adapter is shared by all
   plugins on that layer. `WebGLOverlays.java` records paths, polygons, lines,
@@ -319,35 +334,107 @@ the AWT swap. Nested world views and model skyboxes need RuneLite support.
   transforms and paths with holes put that operation and later operations
   in the frame on Java2D to preserve ordering. Direct pixel writers such
   as RuneLite's model outlines bypass Graphics2D and stay in Java.
+  When WebGL is available, `OverlayFonts.java` caches the three overlay font
+  settings until RuneLite reports a settings or profile change. The overlay
+  drag hotkey stays live. On a RuneLite upgrade, check whether `OverlayRenderer`
+  reads any additional methods on `RuneLiteConfig` and delegate those too.
 * `interface.ts` resolves the scene and composites the premultiplied UI
   texture over it. Overheads, widgets, minimap, menus and other overlay
-  layers retain their existing positions in that texture.
+  layers retain their existing positions in that texture. On little-endian
+  browsers, a reusable direct buffer transfers the raw pixels. A WebGL pass
+  swaps blue and red before widget painting and RuneLite UI scaling. Resize
+  frames use the original RuneLite upload.
+* In resizable classic mode, `ChatPanel.java` copies the opaque chat backdrop
+  one row at a time. Custom sprites, layout changes and drag operations use
+  the original drawing path. If every dynamic message is hidden, the draw
+  uses an empty list and restores the real children before plugin callbacks.
+* RuneLite still computes minimap positions and colours. The WebGL adapter
+  caches Java2D's 4-pixel dot sprites and composites them onto the live UI,
+  preserving the clip, draw order and background as the map rotates.
 
 With WasmGC and GPU (WebGL) active, `WebGLWarmup.java` prepares opening
 animations for the Fremennik warband, Javelin Colossus and Manticore during
-setup and countdown. It uses detached actors and never submits their
-triangles to the visible scene. The WebGL uploader retains local models
+setup and countdown. Each sequence starts at frame zero when its data
+is available. This includes the Javelin Colossus ranged attack and the
+Manticore charge and throw. The warmup uses detached actors and never
+submits their triangles to the visible scene. The WebGL uploader retains local models
 and recycles buffer storage. Combat uses the real actor positions and
 camera for projection, alpha sorting and picking. The pass stops at wave
-start even if unfinished. It skips animation interpolation and uses the
-existing pose cache limits. Append `&warmPoses=0` to disable it.
+start even if unfinished. Animation Smoothing uses the same cache limits.
+The client rebuilds interpolated legacy poses on every draw, including
+between game ticks. Maya sequences use whole frames and remain eligible
+for reuse when smoothing is enabled. Append `&warmPoses=0` to disable it.
 
 Start with `?wasmGC=1&renderer=webgl` to warm behind the setup modal.
 A temporary viewport runs the scene until the selected layout takes over.
 Switching from native GPU later starts warmup when WebGL becomes active.
 Check the wizard handoff with `node desktop/check-setup.cjs --webgl --preset`.
 
+Use `node desktop/webgl/compare.cjs --rtx5090 --views` to compare four
+stationary camera angles in the setup scene. The test switches from WebGL
+to native GPU and back at each angle. It uses `fastMinimap=0` to keep the
+same Java minimap on both paths. The default fast map can differ along
+the edge of the minimap.
+
 Use `node desktop/webgl/compare.cjs --rtx5090 --opening` with Windows
 Chrome to measure the first six seconds of Wave 10 in a fresh browser.
 Repeat with `--no-warmup` and a separate `BENCH_DIR` for a control.
 Use `--opening --verify` separately to compare live packets against
-the saved poses. Verification runs extra work on every model and is
-unsuitable for timing.
+the saved poses. It samples ten seconds so the Manticore has time to
+finish charging. The test checks for live comparisons of all three
+prepared attacks when warmup is enabled. Verification runs extra work
+on every model and is unsuitable for timing.
+
+Run `node desktop/webgl/compare.cjs --rtx5090 --throughput --smooth` for
+three uncapped eight-second WebGL fights with Animation Smoothing enabled.
+The first two use a fixed camera and the last holds the right arrow.
+`throughput.json` records frame-weighted FPS and renderer counters.
+`swapWaitMs` is the average browser scheduling delay per swap from the
+start click through the end of sampling. Add `--trace-archives` to record
+the unique JS5 group IDs requested in that interval for each fight.
+`sustained.json` contains the individual two-second samples. Omit
+`--smooth` for the same run with smoothing disabled. Use
+`--opening --verify --smooth` to check cached poses against live packets
+with smoothing enabled.
+
+Add `--verify-interpolation` to `--throughput --smooth` to check live
+animation on the three Fremenniks. Each must show a change in local vertex
+positions between renders of the same 20 ms client cycle. This requires
+a browser fast enough to render multiple frames per cycle. The check
+stops sampling each NPC after its first match and logs it in `cache.log`.
+
+Add `--no-profile` to the throughput command to disable Java frame timing
+and the browser chart. The benchmark timestamps consecutive WebGL UI
+composites in `composites.json` and checks the reported wave, NPC count,
+smoothing, camera movement, focus and renderer state. These timestamps
+measure frame submissions. Display refresh can limit visible updates.
+
+To compare model uploaders on the same wave, add `--compare-mesh` to
+`--throughput --no-profile --smooth`. The benchmark alternates four-frame
+groups in TypeScript, Wasm, Wasm, TypeScript order. The two entries in
+each `composites.json` report's `mesh` array record totals for TypeScript
+and Wasm respectively. Both paths keep the same camera, NPCs, overlays
+and animation settings throughout a fight.
+
+Add `--cpu` to the throughput command to capture the second fight in
+`warm.cpuprofile`. Open it in Chrome DevTools' Performance panel to
+inspect JavaScript and Wasm call stacks. Run timing comparisons separately
+with the profiler off because sampling slows the client down.
 
 Inspect `window.fortisWebGL` for frame starts, terrain draws, model transfers
 and reuse, alpha draws, overlay shapes and images, UI frames and any errors.
 The integration depends on the pinned plugin fields, buffer layout and
 CheerpJ's GL bindings. Recheck those interfaces when upgrading either.
+
+The WebGL model uploader can use an optional Rust kernel for sorted
+meshes with standard texture coordinates and no colour override.
+Install Rust 1.82 or later and run `rustup target add wasm32-unknown-unknown`
+before `bash desktop/compile.sh` to embed the kernel in `webgl.mjs`.
+There are no Cargo dependencies or extra browser requests. Builds without
+the target use the TypeScript implementation. Check
+`window.fortisWebGL.accelerated` during combat for the cumulative number
+of uploads processed by the kernel. Run `node desktop/webgl/check-models.mjs --wasm`
+to compare the accelerated path with the Java uploader.
 
 After `bash desktop/compile.sh`, run these checks from `experiments/local-world`
 with the local server running and Playwright available.
@@ -381,10 +468,16 @@ Once setup is ready, the header shows the renderer drawing the frames, average
 client FPS and milliseconds per frame. Hover for the 95th percentile frame
 time, stage breakdown, GPU configuration, FPS Control limits and page focus.
 Click Chart to see the last 30 samples as stacked frame times. The dashed
-lines mark the time budget for 30 and 60 FPS. Select a bar to inspect a
+lines mark the time budgets for 30, 60 and 120 FPS. Select a bar to inspect a
 sample, then Resume live to follow new frames. Click the FPS number to
 copy the raw history. The chart groups all NPC highlights under NPC
-Indicators and counts model time within the 3D scene.
+Indicators and counts model time within the 3D scene. For WebGL samples
+with a complete zone pass, expand **3D scene breakdown** to see setup,
+zone preparation, opaque drawing, model submission, and transparency
+plus scene cleanup. Zone preparation ends at the first visibility check.
+Opaque drawing includes visibility, building poses and staging models.
+Submission includes the transfer to WebGL. These five times partition
+the existing scene total.
 A coral mark above a bar flags at least one frame lasting 100 ms or more.
 Compare the median and maximum frame times with the page's worst timer
 delay and longest main-thread task. The 50 ms timer reports lateness
@@ -439,6 +532,8 @@ Spawn and damage rolls can vary. The summary weights stage times by
 frame count. Add `uncapped=1` to the desktop URL to remove the GPU FPS
 target during combat while retaining the usual RuneLite overlays.
 The GPU settings still show the configured target, which returns on reset.
+For [uncapped WebGL combat without the profiler](http://localhost:8128/desktop.html?wasmGC=1&renderer=webgl&uncapped=1&profile=0)
+use `uncapped=1&profile=0`. Omit `profile=0` to keep the chart and stage timings.
 
 Browser profiles without an explicit GPU anti-aliasing setting start with
 anti-aliasing disabled to reduce frame time. Choose a different value

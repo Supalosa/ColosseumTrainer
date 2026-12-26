@@ -92,7 +92,7 @@ async function run(engine) {
       console.log('samples',engine,round,JSON.stringify(samples))
       if(samples.length!==4 || samples.some(x=>x.includes('target removed')!==uncapped || !x.includes('page focused · visible')))
         throw Error('Incomplete or inconsistent benchmark window')
-      if(samples.some(x=>!x.includes('plugins=18 smoothing=false root=548 npcs=7 viewport=512x334 DPR=1') ||
+      if(samples.some(x=>!x.includes('plugins=19 smoothing=false root=548 npcs=7 viewport=512x334 DPR=1') ||
           !x.includes('sync OFF, AA MSAA x2, distance 50')))
         throw Error('Wave, viewport or GPU settings changed during combat')
       reports.push(...samples)

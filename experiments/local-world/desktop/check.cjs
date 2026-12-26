@@ -124,7 +124,7 @@ async function check() {
     }
     await waitFor(state, 300000)
     assert.match(await read(), combat ? /cache=[1-9]\d* plugins=23 smoothing=false/ :
-      lite ? /cache=[1-9]\d* plugins=18 smoothing=false/ :
+      lite ? /cache=[1-9]\d* plugins=19 smoothing=false/ :
       /cache=[1-9]\d* plugins=130 smoothing=false/)
     for (const file of ['/desktop/cache.pack','/desktop/client-1.13.10.jar','/desktop/injected-client-1.13.10.jar'])
       assert(local.has(file), 'Missing ' + file)

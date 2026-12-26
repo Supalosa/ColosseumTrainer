@@ -40,7 +40,37 @@ final class CheckPolygonGraphics {
         optimized.dispose();
     }
 
+    private static void minimapDots() {
+        int size=32;
+        BufferedImage stock=new BufferedImage(size,size,BufferedImage.TYPE_INT_ARGB);
+        BufferedImage cached=new BufferedImage(size,size,BufferedImage.TYPE_INT_ARGB);
+        int[] expected=((DataBufferInt)stock.getRaster().getDataBuffer()).getData();
+        int[] actual=((DataBufferInt)cached.getRaster().getDataBuffer()).getData();
+        Graphics2D original=stock.createGraphics();
+        PolygonGraphics optimized=new PolygonGraphics(cached.createGraphics(),actual,size,size);
+        optimized.cacheDots=true;
+        java.util.Random random=new java.util.Random(243);
+        for (int i=0;i<200;i++) {
+            for (int j=0;j<actual.length;j++) actual[j]=expected[j]=random.nextInt();
+            Color color=i<100 ? Color.CYAN : new Color(random.nextInt());
+            int x=i%27, y=(i*7)%27;
+            for (Graphics2D g:new Graphics2D[]{original,optimized}) {
+                g.setClip(3,3,24,24);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(Color.BLACK);
+                g.fillOval(x,y+1,4,4);
+                g.setColor(color);
+                g.fillOval(x,y,4,4);
+            }
+            if (!Arrays.equals(expected,actual)) throw new AssertionError("Minimap dot "+i);
+        }
+        original.dispose();
+        optimized.dispose();
+        System.out.println("200 minimap dots matched with moving backgrounds, clipping and colour changes");
+    }
+
     public static void main(String[] args) {
+        minimapDots();
         largeOutlines();
         BufferedImage stock = new BufferedImage(256,256,BufferedImage.TYPE_INT_ARGB);
         BufferedImage cached = new BufferedImage(256,256,BufferedImage.TYPE_INT_ARGB);

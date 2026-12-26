@@ -33,6 +33,10 @@ type Model={
   lx:number,lz:number,ux:number,uz:number, radius:number, faces:Int32Array|null,
   distance:number
 }
+type StaticOrder={
+  buffer:WebGLBuffer, models:Model[], count:number, close:boolean,
+  sy:number, cy:number, sp:number, cp:number
+}
 type Batch={mask:number,models:Model[]}
 const key=(zx:number,zz:number)=>zx*65536+zz
 const MAX_FACES=6500, MAX_DIAMETER=6000
@@ -77,6 +81,11 @@ export class AlphaPass {
   private readonly projection:WebGLUniformLocation|null
   private elements:WebGLBuffer|null=null
   private sorter=new AlphaSorter()
+  // Bounded to 128 * 6500 * 3 indices (under 10 MiB). A Model identifies
+  // a single immutable registration, including its face centers and VAO.
+  private orders=new Map<Model,StaticOrder>()
+  reusedOrders=0
+  uploadedOrders=0
   private statics=new Map<number,Model[]>()
   private batches=new Map<number,Batch>()
   private registering:Model[]=[]
@@ -98,6 +107,9 @@ export class AlphaPass {
     this.projection=gl.getUniformLocation(program,'entityProj')
   }
   reset() {
+    this.finish()
+    for (const order of this.orders.values()) this.gl.deleteBuffer(order.buffer)
+    this.orders.clear()
     this.statics.clear()
     this.batches.clear()
     this.registering=[]
@@ -105,15 +117,17 @@ export class AlphaPass {
   }
   dispose() {
     this.reset()
-    this.gl.deleteBuffer(this.elements)
+    if (this.elements) this.gl.deleteBuffer(this.elements)
     this.elements=null
   }
   begin(x:number,y:number,z:number,min:number,level:number,max:number,hidden:ReadonlySet<number>) {
+    this.finish()
     this.batches.clear()
     this.cx=x|0; this.cy=y|0; this.cz=z|0
     this.min=min; this.current=level; this.max=max; this.hidden=hidden
   }
   orient(sy:number,cy:number,sp:number,cp:number,h:number,s:number,l:number,amount:number) {
+    this.finish()
     this.sy=sy; this.cosY=cy; this.sp=sp; this.cosP=cp
     this.h=h; this.s=s; this.l=l; this.amount=amount
   }
@@ -210,62 +224,111 @@ export class AlphaPass {
     }
     return 1 | (batch.mask<<1)
   }
+  // Consecutive alpha callbacks share shader state. Restore it at the
+  // pass boundary and before handing any zone back to RuneLite.
+  private previous:WebGLProgram|null|undefined
+  finish() {
+    if (this.previous===undefined) return
+    const gl=this.gl
+    gl.depthMask(true)
+    gl.uniform4i(this.tint,0,0,0,0)
+    gl.useProgram(this.previous)
+    this.previous=undefined
+  }
   private render(models:Model[],level:number,close:boolean) {
-    const gl=this.gl,previous=gl.getParameter(gl.CURRENT_PROGRAM)
-    gl.useProgram(this.program)
-    gl.depthMask(false)
-    try {
+    const gl=this.gl
+    if (this.previous===undefined) {
+      this.previous=gl.getParameter(gl.CURRENT_PROGRAM)
+      gl.useProgram(this.program)
+      gl.depthMask(false)
       gl.uniformMatrix4fv(this.projection,false,identity)
       gl.uniform4i(this.tint,this.h,this.s,this.l,this.amount)
-      for (let i=0;i<models.length;i++) {
-        const m=models[i]
-        if (m.level!==level || (level>this.current && this.hidden.has(m.roof))) continue
-        gl.bindVertexArray(m.vao)
-        gl.uniform3i(this.base,m.faces ? m.zx<<10 : 0,0,m.faces ? m.zz<<10 : 0)
-        // Batch consecutive models sharing a source and base. Preserve
-        // painter order even when their vertex ranges are discontiguous.
-        const indices=this.sorter.indices
-        let n=0,indexed=false
-        for (;;) {
-          const part=models[i]
-          if (part.faces && close) {
-            n+=this.sorter.sort(part.faces,part.radius,part.first,this.sy,this.cosY,this.sp,this.cosP,n)
-            indexed=true
-          } else {
-            if (!indexed && part.first!==m.first+n) {
-              for (let j=0;j<n;j++) indices[j]=m.first+j
-              indexed=true
-            }
-            if (indexed) for (let j=0;j<part.count;j++) indices[n+j]=part.first+j
-            n+=part.count
-          }
-          const next=models[i+1]
-          if (!next || next.vao!==m.vao || next.level!==level || n+next.count>indices.length ||
-              (m.faces && (m.zx!==next.zx || m.zz!==next.zz)) ||
-              (level>this.current && this.hidden.has(next.roof))) break
-          i++
-        }
-        if (!n) continue
-        if (indexed) {
-          if (!this.elements) {
-            this.elements=gl.createBuffer()
-            if (!this.elements) throw Error('Unable to allocate alpha element buffer')
-          }
-          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,this.elements)
-          try {
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,this.sorter.indices,gl.STREAM_DRAW,0,n)
-            gl.drawElements(gl.TRIANGLES,n,gl.UNSIGNED_INT,0)
-          } finally { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null) }
-          if (m.faces && close) this.sortedFaces+=n/3
-        } else gl.drawArrays(gl.TRIANGLES,m.first,n)
-        if (!m.faces) this.dynamicDraws++
-        this.triangles+=n/3
-        this.draws++
+    }
+    for (let i=0;i<models.length;i++) {
+      const m=models[i]
+      if (m.level!==level || (level>this.current && this.hidden.has(m.roof))) continue
+      gl.bindVertexArray(m.vao)
+      gl.uniform3i(this.base,m.faces ? m.zx<<10 : 0,0,m.faces ? m.zz<<10 : 0)
+      // Batch consecutive models sharing a source and base. Preserve
+      // painter order even when their vertex ranges are discontiguous.
+      const indices=this.sorter.indices
+      const start=i
+      let size=m.count
+      for (;;) {
+        const next=models[i+1]
+        if (!next || next.vao!==m.vao || next.level!==level || size+next.count>indices.length ||
+            (m.faces && (m.zx!==next.zx || m.zz!==next.zz)) ||
+            (level>this.current && this.hidden.has(next.roof))) break
+        size+=next.count
+        i++
       }
-    } finally {
-      gl.depthMask(true)
-      gl.uniform4i(this.tint,0,0,0,0)
-      gl.useProgram(previous)
+      let order=m.faces ? this.orders.get(m) : undefined
+      // Camera translation can reorder models, but only the two angles
+      // affect sorting within a nearby model. Distant faces use VAO order.
+      if (order && order.close===close && order.models.length===i-start+1 &&
+          (!close || (order.sy===this.sy && order.cy===this.cosY &&
+                      order.sp===this.sp && order.cp===this.cosP))) {
+        let j=start
+        while (j<=i && models[j]===order.models[j-start]) j++
+        if (j>i) {
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,order.buffer)
+          try { gl.drawElements(gl.TRIANGLES,order.count,gl.UNSIGNED_INT,0) }
+          finally { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null) }
+          this.reusedOrders++
+          this.triangles+=order.count/3
+          this.draws++
+          continue
+        }
+      }
+      let n=0,indexed=false
+      for (let k=start;k<=i;k++) {
+        const part=models[k]
+        if (part.faces && close) {
+          n+=this.sorter.sort(part.faces,part.radius,part.first,this.sy,this.cosY,this.sp,this.cosP,n)
+          indexed=true
+        } else {
+          if (!indexed && part.first!==m.first+n) {
+            for (let j=0;j<n;j++) indices[j]=m.first+j
+            indexed=true
+          }
+          if (indexed) for (let j=0;j<part.count;j++) indices[n+j]=part.first+j
+          n+=part.count
+        }
+      }
+      if (!n) continue
+      if (indexed) {
+        if (m.faces) {
+          if (!order) {
+            const buffer=gl.createBuffer()
+            if (!buffer) throw Error('Unable to allocate static alpha buffer')
+            if (this.orders.size>=128) {
+              const oldest=this.orders.keys().next().value!
+              gl.deleteBuffer(this.orders.get(oldest)!.buffer)
+              this.orders.delete(oldest)
+            }
+            order={buffer,models:[],count:0,close,sy:0,cy:0,sp:0,cp:0}
+            this.orders.set(m,order)
+          }
+          order.close=close
+          order.sy=this.sy; order.cy=this.cosY; order.sp=this.sp; order.cp=this.cosP
+          order.models.length=i-start+1
+          for (let j=start;j<=i;j++) order.models[j-start]=models[j]
+          order.count=n
+          this.uploadedOrders++
+        } else if (!this.elements) {
+          this.elements=gl.createBuffer()
+          if (!this.elements) throw Error('Unable to allocate alpha element buffer')
+        }
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,order ? order.buffer : this.elements)
+        try {
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,order ? gl.DYNAMIC_DRAW : gl.STREAM_DRAW,0,n)
+          gl.drawElements(gl.TRIANGLES,n,gl.UNSIGNED_INT,0)
+        } finally { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null) }
+        if (m.faces && close) this.sortedFaces+=n/3
+      } else gl.drawArrays(gl.TRIANGLES,m.first,n)
+      if (!m.faces) this.dynamicDraws++
+      this.triangles+=n/3
+      this.draws++
     }
   }
 }

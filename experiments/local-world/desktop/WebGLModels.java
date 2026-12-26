@@ -26,7 +26,7 @@ final class WebGLModels {
         this(callbacks);
         if (WasmFiles.ENABLED && Boolean.getBoolean("fortis.actorUploads")) try {
             poses=new WebGLPoses(client);
-        } catch (ReflectiveOperationException | RuntimeException e) { disablePoses(e); }
+        } catch (RuntimeException e) { disablePoses(e); }
     }
     void restore() { if (poses!=null) poses.restore(); }
     private void disablePoses(Exception e) {
@@ -36,7 +36,7 @@ final class WebGLModels {
     }
     void zone(Scene scene,int x,int y) {
         if(poses!=null) try { poses.zone(scene,x,y); }
-        catch(ReflectiveOperationException | RuntimeException e) { disablePoses(e); }
+        catch(RuntimeException e) { disablePoses(e); }
     }
 
     private static native void stage(int bytes);
@@ -134,7 +134,8 @@ final class WebGLModels {
         if (poses!=null && actor instanceof di) {
             di npc=(di)actor;
             WebGLPoses.Key key=poses.key(npc);
-            if(key!=null) try {
+            if (key==null) poses.checkInterpolation(npc,m);
+            else try {
                 int id=poses.store(key,npc,(fq)m,data.duplicate().limit(data.position()).position(start));
                 // Low byte holds the standard model flags.
                 if (id!=0) words.position((start>>2)+3).put(flags | (id<<8));
@@ -186,7 +187,10 @@ final class WebGLModels {
 
     void draw(Scene scene) {
         if (data.position()==0) return;
+        FrameTiming timing=FrameTiming.INSTANCE;
+        long start=timing==null ? 0 : System.nanoTime();
         transfer();
+        if (timing!=null) timing.transferTime=System.nanoTime()-start;
         if (submit(scene.getOverrideHue(),scene.getOverrideSaturation(),scene.getOverrideLuminance(),scene.getOverrideAmount())==0)
             throw new IllegalStateException("WebGL model transfer failed");
     }

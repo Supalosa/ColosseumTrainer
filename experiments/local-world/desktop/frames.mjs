@@ -13,17 +13,37 @@ export function frame(sample) {
   const hooks = cost('scene hooks'), ground = cost('GroundMarkerOverlay'), npc = cost('NpcOverlay')
   const values = [+before,+scene,ground,npc,Math.max(0,hooks-ground-npc),Math.max(0,after-hooks),+draw]
   const cache = sample.match(/Tile cache (\d+)\/(\d+)/)
+  const passes = sample.match(/WebGL scene \(ms\) setup ([\d.]+), zone prep ([\d.]+), opaque ([\d.]+), submit ([\d.]+), alpha and finish ([\d.]+)/)?.slice(1).map(Number)
   const camera = sample.match(/Camera moved (\d+\/\d+)/)
   const slow = sample.match(/Frame median ([\d.]+) ms, max ([\d.]+) ms, >=100 ms (\d+\/\d+)/)
   const browser = sample.match(/Page timer delay ([\d.]+) ms, longest task ([\d.]+ ms|unavailable)/)
   const heap = sample.match(/JS heap (\d+)\/(\d+) MiB/)
-  return {fps,total:+total,p95,wave,phase,id,values,cache,slow,browser,heap,camera}
+  return {fps,total:+total,p95,wave,phase,id,values,cache,slow,browser,heap,camera,passes}
+}
+
+// Keep the actual lines at their time budgets. Stack only the captions
+// when a slow sample compresses the scale near the baseline.
+export function frameGuides(height,max) {
+  let previous=-9
+  return [120,60,30].map(fps=>{
+    const bottom=1000/fps/max
+    const y=bottom*height
+    previous=Math.max(previous+14,y)
+    return {fps,bottom,offset:y-previous}
+  })
 }
 
 export function frameChart(panel, history) {
   let selected
   const plot = panel.querySelector('.plot')
   const details = panel.querySelector('.costs')
+  const breakdown = document.createElement('details')
+  const summary = document.createElement('summary')
+  summary.textContent='3D scene breakdown'
+  const rows = document.createElement('section')
+  rows.className='costs'
+  breakdown.append(summary,rows)
+  details.after(breakdown)
   const label = panel.querySelector('.summary')
   const live = panel.querySelector('.live')
   live.onclick = () => { selected = null; update() }
@@ -63,15 +83,13 @@ export function frameChart(panel, history) {
       return bar
     })
     plot.replaceChildren(...bars)
-    for (const fps of [30,60]) {
+    for (const {fps,bottom,offset} of frameGuides(plot.clientHeight,max)) {
       const line = document.createElement('small')
-      line.style.bottom = 100000/fps/max+'%'
-      // Keep both labels legible when a slow frame stretches the scale.
+      line.style.bottom = bottom*100+'%'
       const caption = document.createElement('span')
       caption.textContent = fps+' FPS'
       caption.style.position = 'relative'
-      const gap = plot.clientHeight * 1000 / 60 / max
-      caption.style.top = -(fps===60 ? Math.max(0,5-gap) : Math.max(0,19-2*gap))+'px'
+      caption.style.top = offset+'px'
       line.append(caption)
       plot.append(line)
     }
@@ -84,6 +102,19 @@ export function frameChart(panel, history) {
       row.append(name,value)
       return row
     }))
+    breakdown.hidden=!current.passes
+    if (current.passes) {
+      const names=['Scene setup','Zone preparation','Opaque pass','Model submission','Transparency & finish']
+      rows.replaceChildren(...current.passes.map((ms,i)=>{
+        const row=document.createElement('div')
+        row.style.setProperty('--band',bands[1][1])
+        row.style.setProperty('--share',100*ms/(current.values[1]||1)+'%')
+        const value=document.createElement('b')
+        value.textContent=ms.toFixed(2)+' ms'
+        row.append(names[i],value)
+        return row
+      }))
+    }
     panel.querySelector('.reuse').textContent = current.cache
       ? 'Tile draws reused  '+current.cache[1]+' / '+current.cache[2] : ''
   }

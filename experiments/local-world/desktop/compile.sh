@@ -16,9 +16,10 @@ test -s "$classes/bin/builtin-plugins.txt"
 cp desktop/lite-plugins.txt "$classes/bin/"
 mkdir -p "$classes/bin/META-INF/services"
 echo BrowserAudio > "$classes/bin/META-INF/services/javax.sound.sampled.spi.MixerProvider"
+mesh=$(bash desktop/webgl/mesh.sh "$classes/mesh.wasm")
 ../../../osrs-sdk/node_modules/.bin/esbuild desktop/webgl/renderer.ts --bundle \
     --format=esm --target=es2020 --legal-comments=inline --outfile=out/desktop/webgl.mjs \
-    --define:RUNE_SHADERS="$(python3 desktop/webgl/shaders.py)"
+    --define:MODEL_WASM="\"$mesh\"" --define:RUNE_SHADERS="$(python3 desktop/webgl/shaders.py)"
 jar cf "$classes/start.jar" -C "$classes/bin" .
 mv "$classes/start.jar" out/desktop/
 (cd out && printf '%s\n' desktop/*.jar > desktop/jars.txt)

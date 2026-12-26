@@ -1,4 +1,3 @@
-import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.IdentityHashMap;
 import java.util.Arrays;
@@ -12,39 +11,74 @@ import net.runelite.api.Scene;
 final class WebGLPoses {
     static final boolean VERIFY=Boolean.getBoolean("fortis.verifyModels");
     private final Client client;
+    // Optional hardware regression check. A live legacy pose must move
+    // between renders of the same client cycle as fractional time advances.
+    private final Sample[] samples=Boolean.getBoolean("fortis.verifyInterpolation")
+        ? new Sample[]{new Sample(),new Sample(),new Sample()} : null;
+    private static final class Sample {
+        di actor;
+        int cycle,count;
+        double fraction;
+        final float[] xyz=new float[3*96];
+    }
+    void checkInterpolation(di npc,net.runelite.api.Model model) {
+        if (samples==null) return;
+        int i=npc.getId()-12814;
+        if (i<0 || i>=samples.length || samples[i]==null) return;
+        Sample prev=samples[i];
+        int cycle=client.getGameCycle(),count=model.getVerticesCount();
+        boolean same=prev.actor==npc && prev.cycle==cycle && prev.count==count && ml.dv>prev.fraction;
+        float[] x=model.getVerticesX(),y=model.getVerticesY(),z=model.getVerticesZ();
+        for (int v=0,j=0;v<Math.min(count,prev.xyz.length/3);v++,j+=3) {
+            if (same && (x[v]!=prev.xyz[j] || y[v]!=prev.xyz[j+1] || z[v]!=prev.xyz[j+2])) {
+                samples[i]=null;
+                System.out.println("[desktop] verified WebGL interpolation="+npc.getId());
+                return;
+            }
+            prev.xyz[j]=x[v];
+            prev.xyz[j+1]=y[v];
+            prev.xyz[j+2]=z[v];
+        }
+        prev.actor=npc;
+        prev.cycle=cycle;
+        prev.count=count;
+        prev.fraction=ml.dv;
+    }
     private final IdentityHashMap<fp,Pending> pending=new IdentityHashMap<>();
     private static final class Pending {
         final di actor;
         final Pose pose;
         Pending(di actor,Pose pose) { this.actor=actor; this.pose=pose; }
     }
-    private final Field temps;
     private Scene scene;
-    private boolean enabled;
     private int verified,hits,misses,skipped,frames;
+    private final java.util.Set<Integer> verifiedActions=VERIFY ? new java.util.HashSet<>() : null;
+    private final java.util.Set<Key> preparedKeys=VERIFY ? new java.util.HashSet<>() : null;
     // Keep a bounded working set of walk and idle cycles across wave resets.
     private final LinkedHashMap<Key,Pose> poses=new LinkedHashMap<>(256,.75f,true);
     private int bytes,generation,nextId;
     private WebGLWarmup warmup;
+    void prepared(Key key) { if (VERIFY) preparedKeys.add(key); }
     boolean contains(Key key) { return poses.containsKey(key); }
     void reset() {
         warmup=null;
+        if (VERIFY) {
+            preparedKeys.clear();
+            verifiedActions.clear();
+        }
         poses.clear();
         bytes=0;
         release(0);
     }
     void warm(WebGLModels models) {
-        if (enabled && warmup!=null && warmup.step(client,models,this)) warmup=null;
+        if (warmup!=null && warmup.step(client,models,this)) warmup=null;
     }
     private static native void release(int id);
 
     private static final int LIMIT=96<<20;
 
-    WebGLPoses(Client client) throws ReflectiveOperationException {
+    WebGLPoses(Client client) {
         this.client=client;
-        temps=java.util.Arrays.stream(rl17.class.getDeclaredFields())
-            .filter(f->f.getName().equals("ej") && f.getType()==List.class).findFirst().orElseThrow();
-        temps.setAccessible(true);
     }
 
     // eu.ug obtains this offset before dispatching both drawing and picking.
@@ -83,10 +117,7 @@ final class WebGLPoses {
 
     static final class Key {
         final int id,first,frame,second,other,mode;
-        Key(di npc) {
-            // Use the client's resolved action and secondary sequence, including
-            // delayed actions, movement precedence and idle suppression.
-            qr a=npc.eh(4567436), b=npc.ex(a,(byte)0);
+        Key(di npc,qr a,qr b) {
             id=npc.getId();
             first=a==null ? 0 : a.al;
             frame=a==null ? -1 : a.aj;
@@ -107,11 +138,25 @@ final class WebGLPoses {
     Key key(di npc) {
         // Only the trainer's unmodified colosseum enemies. Temporary tints,
         // recolours, overrides and interpolated poses require a fresh model.
-        if (!enabled || npc.getId()<12810 || npc.getId()>12821 || npc.af!=null || npc.ak ||
+        if (npc.getId()<12810 || npc.getId()>12821 || npc.af!=null || npc.ak ||
             npc.aa!=null || npc.ai.ax()) return null;
         // In revision 243 spot graphics are separate temporary renderables.
         // They still draw normally, independent of the base NPC mesh.
-        return new Key(npc);
+        // Resolve delayed actions, movement precedence and idle suppression.
+        qr a=npc.eh(4567436), b=npc.ex(a,(byte)0);
+        if (a==null && b==null) return null; // transient fallback sequence
+        var filter=client.getAnimationInterpolationFilter();
+        if (filter!=null) {
+            int action=npc.getAnimation();
+            if (filter.test(action==-1 ? npc.getPoseAnimation() : action)) {
+                // Revision 243 od.yz masks Maya frames to 16 bits. Legacy
+                // animation uses fq.ql, which adds ml.dv (fractional time)
+                // even between game cycles. Always rebuild those poses.
+                if ((a!=null && (a.at==null || !a.at.isMayaAnim())) ||
+                    (b!=null && (b.at==null || !b.at.isMayaAnim()))) return null;
+            }
+        }
+        return new Key(npc,a,b);
     }
 
     void begin(Scene s,int generation) {
@@ -131,7 +176,6 @@ final class WebGLPoses {
             bytes-=old.size;
             release(old.id);
         }
-        enabled=client.getAnimationInterpolationFilter()==null;
         if (FrameTiming.INSTANCE!=null && ++frames%120==0 && hits+misses+skipped>0) {
             System.out.println("[desktop] NPC poses hit="+hits+" miss="+misses+" bypass="+skipped+" cached="+poses.size()+" KiB="+(bytes>>10));
             hits=misses=skipped=0;
@@ -147,6 +191,8 @@ final class WebGLPoses {
                 if(old.packet.length!=src.remaining()) throw new IllegalStateException("WebGL pose length "+key.id);
                 for(int i=0;i<old.packet.length;i++) if ((i<16 || i>=48) && old.packet[i]!=src.get(start+i))
                     throw new IllegalStateException("WebGL pose mismatch "+key.id+" byte "+i);
+                if (key.first!=0 && preparedKeys.contains(key) && verifiedActions.add(npc.getAnimation()))
+                    System.out.println("[desktop] verified WebGL action="+npc.getAnimation());
                 if(++verified%100==0) System.out.println("[desktop] verified WebGL poses="+verified);
             }
             return 0;
@@ -157,9 +203,9 @@ final class WebGLPoses {
         return VERIFY ? 0 : pose.id;
     }
 
-    void zone(Scene s,int x,int z) throws IllegalAccessException {
-        if (!enabled || VERIFY || s!=scene || poses.isEmpty()) return;
-        List<?> list=(List<?>)temps.get(((eu)s).xd[x][z]);
+    void zone(Scene s,int x,int z) {
+        if (VERIFY || s!=scene || poses.isEmpty()) return;
+        List<?> list=((eu)s).xd[x][z].ej;
         for (int i=0;i<list.size();i++) {
             fp obj=(fp)list.get(i);
             if (!(obj.ao instanceof di)) continue;

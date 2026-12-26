@@ -27,6 +27,12 @@ assert.equal(lite.plugins.length,5)
 assert.equal(available('Status Bars',catalog,'lite'),false)
 assert.equal(suggested('Bank',catalog,'full'),false)
 assert.equal(suggested('Stretched Mode',catalog,'lite'),true)
+assert.equal(suggested('Animation Smoothing',catalog,'lite'),true)
+for (const enabled of ['true','false']) {
+  assert.deepEqual(readProfile('runelite.animationsmoothingplugin='+enabled,catalog,'lite').plugins,[
+    {name:'Animation Smoothing',entries:[['runelite','animationsmoothingplugin',enabled]]}
+  ])
+}
 assert.deepEqual(lite.plugins.filter(p=>suggested(p.name,catalog,'lite')),[
   {name:'Camera',entries:[['runelite','cameraplugin','true'],['zoom','invertYaw','true']]},
   {name:'Key Remapping',entries:[['keyremapping','f1','70:64']]},

@@ -23,9 +23,12 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+import {meshKernel} from './mesh'
+
 // Port of RuneLite 1.13.10 ModelUploader. The injected client reuses its
 // backing arrays, so counts describe the active prefixes, not array lengths.
 export interface ModelData {
+  packet?:Uint8Array
   vertexCount:number
   faceCount:number
   vx:Float32Array
@@ -124,6 +127,7 @@ export class ModelUploader {
   private readonly head=new Int16Array(DIAMETER)
   private readonly tail=new Int16Array(DIAMETER)
   private readonly next=new Int16Array(FACES)
+  private readonly visible=new Uint16Array(FACES)
   private readonly sortedFaces=new Uint16Array(FACES)
   private readonly priorityFaces=Array.from({length:12},()=>new Uint16Array(FACES))
   private readonly counts=new Uint16Array(12)
@@ -132,8 +136,28 @@ export class ModelUploader {
   private readonly u=new Uint16Array(3)
   private readonly v=new Uint16Array(3)
 
+  private kernel=meshKernel()
+  useWasm=true
+  accelerated=0
+  culled=0
+  // Use the same homogeneous coordinates as the GPU. A model can be
+  // rejected only if every vertex lies beyond one common clip plane.
+  // Keep a unit of slack for GPU float rounding and ignore depth bias.
+  private outside(count:number,m:Float32Array) {
+    let planes=15
+    for (let i=0;i<count;i++) {
+      const x=this.x[i], y=this.y[i], z=this.z[i]
+      const w=x*m[3]+y*m[7]+z*m[11]+m[15]+1
+      const u=x*m[0]+y*m[4]+z*m[8]+m[12]
+      const v=x*m[1]+y*m[5]+z*m[9]+m[13]
+      planes&=(u < -w ? 1:0) | (u > w ? 2:0) | (v < -w ? 4:0) | (v > w ? 8:0)
+      if (!planes) return false
+    }
+    return count>0
+  }
+
   // The returned views are valid until the next upload on this instance.
-  upload(m:ModelData,p:ModelPose) {
+  upload(m:ModelData,p:ModelPose,clip?:Float32Array) {
     const {orientation,x,y,z,sorted}=p
     this.opaque.length=this.alpha.length=0
     if (m.vertexCount>VERTICES || (!sorted && m.faceCount>FACES))
@@ -145,6 +169,14 @@ export class ModelUploader {
     let cx=(p.cameraX|0)-x,cz=(p.cameraZ|0)-z
     const cy=(p.cameraY|0)-y
     const sin=f(Math.sin(orientation*UNIT)),cos=f(Math.cos(orientation*UNIT))
+    if (this.useWasm && this.kernel && sorted && !m.textureFaces && m.amount<=0 && m.faceCount<=FACES) {
+      const result=this.kernel(m,p,sin,cos,clip)
+      if (result) {
+        this.accelerated++
+        if (result.culled) this.culled++
+        return result
+      }
+    }
     if (orientation!==0) {
       const inverse=((2048-orientation)&2047)*UNIT
       const invSin=Math.trunc(Math.sin(inverse)*65536),invCos=Math.trunc(Math.cos(inverse)*65536)
@@ -158,6 +190,10 @@ export class ModelUploader {
       this.x[i]=x+(orientation===0 ? vx : f(f(vz*sin)+f(vx*cos)))
       this.y[i]=y+m.vy[i]
       this.z[i]=z+(orientation===0 ? vz : det(vz,cos,vx,sin))
+    }
+    if (clip && this.outside(m.vertexCount,clip)) {
+      this.culled++
+      return {opaque:this.opaque.view(),alpha:this.alpha.view()}
     }
     const count=sorted ? this.sort(m,p) : m.faceCount
     for (let i=0;i<count;i++) {
@@ -199,7 +235,7 @@ export class ModelUploader {
     const {px,py,depth,head,tail,next,sortedFaces}=this
     const sp=f(Math.sin(p.pitch)),cp=f(Math.cos(p.pitch))
     const sy=f(Math.sin(p.yaw)),cy=f(Math.cos(p.yaw))
-    let zero=0
+    let zero=0,near=false
     // Project the origin first. Depth truncation before subtraction is
     // observable when animated faces fall close to a bucket boundary.
     for (let i=-1;i<m.vertexCount;i++) {
@@ -210,9 +246,10 @@ export class ModelUploader {
       const d=f(f(z1*cp)+f(y*sp))
       if (i<0) { zero=d|0; continue }
       depth[i]=(d|0)-zero
-      if (d<50) px[i]=-5000
+      if (d<50) { px[i]=-5000; near=true }
       else {
         px[i]=f(f(f(x*cy)+f(z*sy))/d)
+        if (px[i]===-5000) near=true
         py[i]=f(det(y,cp,z1,sp)/d)
       }
     }
@@ -221,11 +258,29 @@ export class ModelUploader {
     const n=Math.min(m.faceCount,FACES)
     let min=m.diameter,max=-1
     head.fill(-1,0,m.diameter)
-    for (let i=0;i<n;i++) {
-      if (m.c3[i]===-2) continue
-      const a=m.i1[i],b=m.i2[i],c=m.i3[i]
-      if (px[a]!==-5000 && px[b]!==-5000 && px[c]!==-5000 &&
-          det(f(px[a]-px[b]),f(py[c]-py[b]),f(px[c]-px[b]),f(py[a]-py[b]))<=0) continue
+    // Compact visible face indices first. The common case has no near
+    // clipping and the winding sign can be accumulated without branching.
+    const {i1,i2,i3,c3}=m
+    const {visible}=this
+    let length=0
+    if (!near) {
+      for (let i=0;i<n;i++) {
+        const a=i1[i],b=i2[i],c=i3[i]
+        const area=det(f(px[a]-px[b]),f(py[c]-py[b]),f(px[c]-px[b]),f(py[a]-py[b]))
+        visible[length]=i
+        length+=Number(c3[i]!==-2)&Number(!(area<=0))
+      }
+    } else {
+      for (let i=0;i<n;i++) {
+        if (c3[i]===-2) continue
+        const a=i1[i],b=i2[i],c=i3[i]
+        if (px[a]!==-5000 && px[b]!==-5000 && px[c]!==-5000 &&
+            det(f(px[a]-px[b]),f(py[c]-py[b]),f(px[c]-px[b]),f(py[a]-py[b]))<=0) continue
+        visible[length++]=i
+      }
+    }
+    for (let j=0;j<length;j++) {
+      const i=visible[j],a=i1[i],b=i2[i],c=i3[i]
       const d=m.radius+Math.trunc((depth[a]+depth[b]+depth[c])/3)
       if (d<0 || d>=m.diameter) throw Error('Model face outside depth buckets')
       if (head[d]<0) head[d]=i

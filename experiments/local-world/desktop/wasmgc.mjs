@@ -14,7 +14,7 @@ export function wasmBridge(natives, keybinds, worker) {
   const pcm=new Int8Array(1024)
   const words=new DataView(pcm.buffer)
   const inbox=[]
-  let position=0, open=false, status, settings, started
+  let current,open=false,status,settings,started
   return {
     enableFramePacing,
     app(classpath) {
@@ -37,12 +37,13 @@ export function wasmBridge(natives, keybinds, worker) {
     },
     natives: {
       Java_WasmDesktop_pendingFrames() { return inbox.length },
-      Java_WasmDesktop_nextChar() {
-        if(!inbox.length) return -1
-        if(position<inbox[0].length) return inbox[0].charCodeAt(position++)
-        inbox.shift()
-        position=0
-        return -1
+      Java_WasmDesktop_nextLength() {
+        current=inbox.shift()
+        return current?.length ?? -1
+      },
+      Java_WasmDesktop_nextWord(i) {
+        // Out-of-range bytes in the final word become zero under bitwise OR.
+        return current[i] | current[i+1]<<8 | current[i+2]<<16 | current[i+3]<<24
       },
       Java_WasmDesktop_keybinds() { const value=open; open=false; return value },
       Java_WasmDesktop_publish(channel) {

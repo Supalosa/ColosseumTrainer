@@ -17,7 +17,7 @@ public final class PluginIndex {
         gpu.remove("gpu.expandedMapLoadingChunks");
         catalog.put("GPU",Map.of("mode","lite","keys",gpu));
         var lite = Files.readAllLines(Path.of("desktop/lite-plugins.txt"));
-        var combat = Set.of("StretchedModePlugin","ItemStatPlugin","StatusBarsPlugin","BoostsPlugin","AnimationSmoothingPlugin");
+        var combat = Set.of("StretchedModePlugin","ItemStatPlugin","StatusBarsPlugin","BoostsPlugin");
         try (var jar = new JarFile(args[0])) {
             var entries = jar.entries();
             while (entries.hasMoreElements()) {

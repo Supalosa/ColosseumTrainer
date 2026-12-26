@@ -68,7 +68,7 @@ class WebGLScene {
       setSceneUniforms(gl,key=>this.uniform(key),projection(this.matrix,width,height,scale,x,y,z,pitch,yaw),
         this.mode,sky,fog,distance,expanded,brightness,banding,light,tick,intensity)
       this.alpha.begin(x,y,z,min,level,max,this.hidden)
-      this.dynamic.begin(x,y,z,pitch,yaw)
+      this.dynamic.begin(x,y,z,pitch,yaw,this.matrix)
     } finally { gl.useProgram(this.previous) }
     return 1
   }
@@ -103,6 +103,7 @@ class WebGLScene {
   // RuneLite binds its own VAO at each draw but expects its scene shader
   // to remain current when it begins the actor and alpha passes.
   finish() {
+    this.alpha.finish()
     if (this.bound) this.gl.useProgram(this.previous)
     this.bound=false
   }
@@ -118,7 +119,9 @@ export function installWebGL(wasmGC:boolean,standalone=false) {
   let generation=0
   const stats={enabled:standalone,pending:false,active:false,frames:0,passes:0,draws:0,triangles:0,registrations:0,error:'',
     overlayDraws:0,overlayShapes:0,overlayImages:0,overlayError:'',
-    frameStarts:0,frameError:'',uiFrames:0,uiError:'',widgetDraws:0,widgetError:'',models:0,modelDraws:0,modelTriangles:0,modelBytes:0,modelReuses:0,poseRefs:0,poseHits:0,poseUploads:0,modelMs:0,
+    frameStarts:0,frameError:'',uiFrames:0,uiError:'',widgetDraws:0,widgetError:'',models:0,modelDraws:0,modelTriangles:0,modelBytes:0,modelReuses:0,modelCulls:0,accelerated:0,useWasm:true,poseRefs:0,poseHits:0,poseUploads:0,modelMs:0,
+    get reusedOrders(){return scene?.alpha.reusedOrders??0},
+    get uploadedOrders(){return scene?.alpha.uploadedOrders??0},
     get alphaDraws(){return scene?.alpha.draws??0},
     get dynamicAlphaDraws(){return scene?.alpha.dynamicDraws??0},
     get sortedFaces(){return scene?.alpha.sortedFaces??0}}

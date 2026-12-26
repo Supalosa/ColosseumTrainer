@@ -12,8 +12,18 @@ final class FrameTiming {
     private long aboveScene, overheads, interfaces, layers, top;
     private long widgetStart, widgetTime, widgets;
     private long temp;
+    private long ready,firstZone,submitted;
+    private long setup,zonePrep,opaque,alpha;
+    private int webglFrames;
+
+    void sceneReady() { ready=System.nanoTime(); }
+    void firstZone() {
+        if (ready!=0 && firstZone==0) firstZone=System.nanoTime();
+    }
+    void submitted(long now) { submitted=now; }
     private long tickStart,tickElapsed,frameStart,ticks,framePrep,gap,modelSubmit;
-    long submitTime;
+    long submitTime, transferTime, uploadTime, swapTime;
+    private long transfers, uploads, swaps;
     private long callbackElapsed,callbacks;
     private int tickCount,cycles;
     void tickHook(long start) { callbackElapsed+=System.nanoTime()-start; }
@@ -54,7 +64,8 @@ final class FrameTiming {
         aboveScene = overheads = interfaces = layers = top = widgets = 0;
         hits = draws = changes = backgrounds = bypasses = movingFrames = 0;
         callbacks=callbackElapsed=cycles=tickCount=0;
-        ticks=framePrep=gap=modelSubmit=tickElapsed=tickStart=frameStart=0;
+        setup=zonePrep=opaque=alpha=ready=firstZone=submitted=webglFrames=0;
+        ticks=framePrep=gap=modelSubmit=transfers=uploads=swaps=tickElapsed=tickStart=frameStart=0;
         overlays.clear();
         detail = report = "";
     }
@@ -66,7 +77,8 @@ final class FrameTiming {
         cameraZ=z;
         cameraPitch=pitch;
         cameraYaw=yaw;
-        tempTime = submitTime = 0;
+        tempTime = submitTime = transferTime = uploadTime = swapTime = 0;
+        ready=firstZone=submitted=0;
         start = System.nanoTime();
     }
     void endScene() {
@@ -107,11 +119,21 @@ final class FrameTiming {
         framePrep+=prep;
         gap+=start-last-prep-elapsed;
         modelSubmit+=submitTime;
+        transfers+=transferTime;
+        uploads+=uploadTime;
+        swaps+=swapTime;
         if (frames == intervals.length) intervals = java.util.Arrays.copyOf(intervals, frames * 2);
         intervals[frames] = now - last;
         total += now - last;
         temp += tempTime;
         scene += end - start;
+        if (ready>=start && firstZone>=ready && submitted-submitTime>=firstZone && end>=submitted) {
+            setup+=ready-start;
+            zonePrep+=firstZone-ready;
+            opaque+=submitted-submitTime-firstZone;
+            alpha+=end-submitted;
+            webglFrames++;
+        }
         afterScene += draw - end;
         overlays.forEach((type, times) -> times[1] += times[0]);
         hits += tileHits;
@@ -144,6 +166,9 @@ final class FrameTiming {
                 + ", changed " + changes + ", background " + backgrounds + ", bypass " + bypasses : "")
             + " · Before (ms) client ticks " + ms(ticks) + ", frame prep " + ms(framePrep)
             + ", between callbacks " + ms(gap) + ", tick hooks " + ms(callbacks) + ", cycles " + cycles + " · Model submit " + ms(modelSubmit)
+            + " incl. transfer " + ms(transfers) + " · UI upload " + ms(uploads) + ", swap " + ms(swaps)
+            + (webglFrames==frames ? " · WebGL scene (ms) setup "+ms(setup)+", zone prep "+ms(zonePrep)
+                +", opaque "+ms(opaque)+", submit "+ms(modelSubmit)+", alpha and finish "+ms(alpha) : "")
             + " · Camera moved " + movingFrames + "/" + frames
             + " · Frame median " + millis(median) + " ms, max " + millis(intervals[frames - 1])
             + " ms, >=100 ms " + slow + "/" + frames;
@@ -151,7 +176,8 @@ final class FrameTiming {
         overlays.clear();
         aboveScene = overheads = interfaces = layers = top = widgets = 0;
         callbacks=cycles=0;
-        ticks=framePrep=gap=modelSubmit=0;
+        setup=zonePrep=opaque=alpha=webglFrames=0;
+        ticks=framePrep=gap=modelSubmit=transfers=uploads=swaps=0;
         report = Math.round(1e9 * frames / total) + " FPS · " + ms(total) + " ms"
             + " (before scene " + ms(total - scene - afterScene - present)
             + ", scene " + ms(scene) + " incl. models " + ms(temp) + ", after scene " + ms(afterScene)

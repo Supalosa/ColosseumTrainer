@@ -45,7 +45,10 @@ public final class LockedGpu extends GpuPlugin {
         game.setUnlockedFpsTarget(active ? 0 : savedTarget);
     }
 
+    private Client gameClient;
+    private final ZoneFrustum frustum=new ZoneFrustum();
     private WebGLZones webgl;
+    private WebGLSettings settings;
     private final WebGLFrame frame=new WebGLFrame();
     private final WebGLInterface webglUI=new WebGLInterface();
     private WebGLModels models;
@@ -112,6 +115,7 @@ public final class LockedGpu extends GpuPlugin {
 
     @Override public void preSceneDraw(Scene scene, Projection projection, float x, float y, float z,
             float pitch, float yaw, int min, int level, int max, Set<Integer> roofs) {
+        frustum.end();
         if (timing != null && scene.getWorldViewId() == 0) timing.beginScene(x,y,z,pitch,yaw);
         if (webgl!=null) webgl.finishPass();
         if (scene.getWorldViewId()==0 && !webglFailed) {
@@ -122,15 +126,21 @@ public final class LockedGpu extends GpuPlugin {
                 webgl=null;
             }
             if (enabled && webgl==null) try {
-                if (models==null) models=new WebGLModels(injector.getInstance(RenderCallbackManager.class),injector.getInstance(Client.class));
-                webgl=new WebGLZones(this,injector.getInstance(Client.class),
-                        injector.getInstance(ConfigManager.class).getConfig(GpuPluginConfig.class));
+                gameClient=injector.getInstance(Client.class);
+                if (models==null) models=new WebGLModels(injector.getInstance(RenderCallbackManager.class),gameClient);
+                if (settings==null) {
+                    settings=new WebGLSettings(injector.getInstance(ConfigManager.class).getConfig(GpuPluginConfig.class));
+                    injector.getInstance(net.runelite.client.eventbus.EventBus.class).register(settings);
+                }
+                webgl=new WebGLZones(this,gameClient,settings);
             } catch (ReflectiveOperationException | RuntimeException ex) {
                 disableWebgl(ex);
             }
         }
         boolean top=scene.getWorldViewId()==0;
-        boolean fast=top && webgl!=null && frame.begin(this,scene,x,y,z,pitch,yaw,min,level,max,roofs);
+        if (top && webgl!=null) try { settings.refresh(); }
+        catch (RuntimeException e) { disableWebgl(e); }
+        boolean fast=top && webgl!=null && frame.begin(this,settings,scene,x,y,z,pitch,yaw,min,level,max,roofs);
         if (top) stockPasses=!fast;
         if (!fast) {
             super.preSceneDraw(scene,projection,x,y,z,pitch,yaw,min,level,max,roofs);
@@ -145,7 +155,11 @@ public final class LockedGpu extends GpuPlugin {
                 disableWebgl(ex);
             }
         }
-        if (usingWebGL(scene)) return;
+        if (usingWebGL(scene)) {
+            if (fast && WasmFiles.ENABLED) frustum.begin(gameClient,(eu)scene,x,y,z,pitch,yaw);
+            if (timing!=null && top) timing.sceneReady();
+            return;
+        }
         if(initUploads) {
             initUploads=false;
             try { uploads=new ActorUploads(this,injector.getInstance(Client.class)); }
@@ -155,6 +169,11 @@ public final class LockedGpu extends GpuPlugin {
     }
 
     private boolean usingWebGL(Scene scene) { return webgl!=null && webgl.active(scene); }
+
+    @Override public boolean zoneInFrustum(int x,int z,int high,int low) {
+        if (timing!=null) timing.firstZone();
+        return frustum.visible(x,z,high,low);
+    }
 
     @Override public void drawZoneOpaque(Projection view, Scene scene, int x, int y) {
         boolean handled=false;
@@ -170,6 +189,7 @@ public final class LockedGpu extends GpuPlugin {
     }
 
     @Override public void drawPass(Projection view, Scene scene, int pass) {
+        frustum.end();
         if (webgl!=null) webgl.finishPass();
         if (usingWebGL(scene)) {
             if (pass==PASS_OPAQUE) {
@@ -177,7 +197,9 @@ public final class LockedGpu extends GpuPlugin {
                 try { models.draw(scene); }
                 catch (RuntimeException ex) { disableWebgl(ex); }
                 if (timing!=null) {
-                    timing.submitTime=System.nanoTime()-start;
+                    long now=System.nanoTime();
+                    timing.submitted(now);
+                    timing.submitTime=now-start;
                     timing.tempTime+=timing.submitTime;
                 }
             }
@@ -187,9 +209,8 @@ public final class LockedGpu extends GpuPlugin {
     }
 
     @Override public void drawZoneAlpha(Projection view, Scene scene, int level, int x, int z) {
-        if (webgl!=null) webgl.finishPass();
-        if (usingWebGL(scene)) try {
-            if (webgl.alpha.render(x,z,level)) return;
+        if (webgl!=null) try {
+            if (webgl.renderAlpha(scene,x,z,level)) return;
         } catch (ReflectiveOperationException | RuntimeException ex) { disableWebgl(ex); }
         super.drawZoneAlpha(view,scene,level,x,z);
     }
@@ -233,6 +254,7 @@ public final class LockedGpu extends GpuPlugin {
     }
 
     @Override public void postSceneDraw(Scene scene) {
+        frustum.end();
         if(uploads!=null) uploads.restore();
         if(models!=null) models.restore();
         if (webgl!=null) webgl.finishPass();
@@ -245,7 +267,7 @@ public final class LockedGpu extends GpuPlugin {
 
     @Override public void draw(int color) {
         long start = timing == null ? 0 : System.nanoTime();
-        composed=webgl!=null && webglUI.draw(this,color);
+        composed=webgl!=null && webglUI.draw(this,settings,color);
         if (!composed) super.draw(color);
         if (!rendered && sceneDrawn) rendered = true;
         if (timing != null) timing.finish(start, System.nanoTime());

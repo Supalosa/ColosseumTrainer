@@ -25,7 +25,7 @@ class Packet {
   private bytes(n:number) { return new Int8Array(this.buffer,this.take(n),n) }
   read(h:Int32Array):ModelData {
     const [v,n,t,flags]=h
-    return {
+    const model:ModelData={
       vertexCount:v,faceCount:n,diameter:h[12],radius:h[13],transparency:h[14],
       hue:h[15],saturation:h[16],luminance:h[17],amount:h[18],
       vx:this.floats(v),vy:this.floats(v),vz:this.floats(v),
@@ -36,6 +36,8 @@ class Packet {
       textureFaces:flags&64?this.bytes(n):null,transparencies:flags&4?this.bytes(n):null,
       bias:flags&8?this.bytes(n):null,priorities:flags&16?this.bytes(n):null
     }
+    model.packet=new Uint8Array(this.buffer,h.byteOffset,this.start+this.offset-h.byteOffset)
+    return model
   }
 }
 
@@ -131,7 +133,11 @@ export class DynamicPass {
       this.gpuHits++
       return cached
     }
-    const {opaque,alpha}=this.uploader.upload(saved.model,pose)
+    const {opaque,alpha}=this.uploader.upload(saved.model,pose,preparing ? undefined : this.clip)
+    const size=opaque.length+alpha.length
+    // No draw ranges will reference this VAO. Avoid allocating a resident
+    // buffer or retaining the contents of a recycled one for an empty pose.
+    if (!size) return {vao:this.opaque.vao,solid:0,alpha:0}
     const gl=this.gl
     let mesh=this.spare.pop()
     if (!mesh) {
@@ -144,11 +150,15 @@ export class DynamicPass {
       this.gpuBytes-=(mesh.solid+mesh.alpha)*24
       gl.bindBuffer(gl.ARRAY_BUFFER,mesh.vbo)
     }
-    const size=opaque.length+alpha.length
-    if (this.scratch.length<size) this.scratch=new Int32Array(size)
-    this.scratch.set(opaque)
-    this.scratch.set(alpha,opaque.length)
-    gl.bufferData(gl.ARRAY_BUFFER,this.scratch,gl.DYNAMIC_DRAW,0,size)
+    // Single-stream poses are already contiguous in the uploader.
+    let words=opaque.length ? opaque : alpha
+    if (opaque.length && alpha.length) {
+      if (this.scratch.length<size) this.scratch=new Int32Array(size)
+      this.scratch.set(opaque)
+      this.scratch.set(alpha,opaque.length)
+      words=this.scratch
+    }
+    gl.bufferData(gl.ARRAY_BUFFER,words,gl.DYNAMIC_DRAW,0,size)
     gl.bindBuffer(gl.ARRAY_BUFFER,null)
     mesh.solid=opaque.length/6
     mesh.alpha=alpha.length/6
@@ -159,11 +169,24 @@ export class DynamicPass {
     return mesh
   }
   private uploader=new ModelUploader()
+  private clip?:Float32Array
+  set useWasm(enabled:boolean) { this.uploader.useWasm=enabled }
+  get accelerated() { return this.uploader.accelerated }
+  get culled() { return this.uploader.culled }
   private opaque:Stream
   private transparent:Stream
   private ranges:{vao:WebGLVertexArrayObject,first:number,end:number,priority:boolean}[]=[]
   private alphaRanges:Parameters<AlphaPass['add']>[]=[]
+  // CheerpJ can reuse its own memory as soon as bufferData returns.
+  // Alternate two owned buffers so the last submitted packet is already
+  // the snapshot, including when pose warmup runs between live frames.
+  private staging=new Uint8Array(0)
   private snapshot=new Int32Array(0)
+  stage(data:ArrayBufferView) {
+    if (this.staging.length<data.byteLength) this.staging=new Uint8Array(data.byteLength)
+    this.staging.set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength))
+    return this.staging.subarray(0,data.byteLength)
+  }
   private snapshotLength=0
   private sameCamera=false
   private reused=false
@@ -181,10 +204,20 @@ export class DynamicPass {
     this.base=gl.getUniformLocation(program,'base')
     this.tint=gl.getUniformLocation(program,'entityTint')
   }
-  begin(cameraX:number,cameraY:number,cameraZ:number,pitch:number,yaw:number) {
+  begin(cameraX:number,cameraY:number,cameraZ:number,pitch:number,yaw:number,clip?:Float32Array) {
     const prev=this.camera
     this.sameCamera=prev && prev.cameraX===cameraX && prev.cameraY===cameraY &&
       prev.cameraZ===cameraZ && prev.pitch===pitch && prev.yaw===yaw
+    // Viewport resize and zoom change visibility even for a fixed camera.
+    // The scene rewrites the same matrix in place before begin().
+    if (clip) {
+      if (!this.clip) { this.clip=new Float32Array(16); this.sameCamera=false }
+      if (this.sameCamera) for (let i=0;i<16;i++) if (this.clip[i]!==clip[i]) {
+        this.sameCamera=false
+        break
+      }
+      this.clip.set(clip)
+    } else if (this.clip) { this.clip=undefined; this.sameCamera=false }
     this.camera={cameraX,cameraY,cameraZ,pitch,yaw}
     // Never reuse an old projection if the camera moved on an empty frame.
     if (!this.sameCamera) {
@@ -235,8 +268,14 @@ export class DynamicPass {
     }
     this.batchTriangles=this.batchRefs=0
     this.ranges.length=this.alphaRanges.length=this.opaque.length=this.transparent.length=this.batchModels=0
-    if (this.snapshot.length<words.length) this.snapshot=new Int32Array(words.length)
-    this.snapshot.set(words)
+    if (data.buffer===this.staging.buffer && !data.byteOffset) {
+      this.staging=new Uint8Array(this.snapshot.buffer)
+      this.snapshot=new Int32Array(data.buffer)
+    } else {
+      // Direct callers retain ownership of their source arrays.
+      if (this.snapshot.length<words.length) this.snapshot=new Int32Array(words.length)
+      this.snapshot.set(words)
+    }
     this.snapshotLength=words.length
     const packet=new Packet(data.buffer,data.byteOffset,data.byteLength)
     while (packet.remaining) {
@@ -275,7 +314,7 @@ export class DynamicPass {
         alphaFirst=solid=mesh.solid
         transparent=mesh.alpha
       } else {
-        const {opaque,alpha}=this.uploader.upload(saved.model,pose)
+        const {opaque,alpha}=this.uploader.upload(saved.model,pose,this.clip)
         solid=opaque.length/6
         transparent=alpha.length/6
         this.opaque.append(opaque)
@@ -336,8 +375,8 @@ export class DynamicPass {
 // direct buffer as a typed view during bufferData. Consume only the marked
 // transfer on the game context and avoid uploading the raw source to VRAM.
 export function modelCalls(context:()=>WebGL2RenderingContext|undefined,get:()=>DynamicPass|undefined,
-  stats:{models:number,modelDraws:number,modelTriangles:number,modelBytes:number,modelReuses:number,poseRefs:number,poseHits:number,poseUploads:number,modelMs:number},fail:(error:unknown)=>number) {
-  let bytes=0,received=0,staging=new Uint8Array(1<<20)
+  stats:{models:number,modelDraws:number,modelTriangles:number,modelBytes:number,modelReuses:number,modelCulls:number,accelerated:number,useWasm:boolean,poseRefs:number,poseHits:number,poseUploads:number,modelMs:number},fail:(error:unknown)=>number) {
+  let bytes=0,received:Uint8Array|undefined
   const proto=WebGL2RenderingContext.prototype
   const original=proto.bufferData
   proto.bufferData=function(...args:unknown[]) {
@@ -349,11 +388,9 @@ export function modelCalls(context:()=>WebGL2RenderingContext|undefined,get:()=>
         const start=performance.now()
         // Stay out of GL while CheerpJ is inside LWJGL bufferData. The
         // browser may still be marshalling the source buffer at this point.
-        if (staging.length<data.byteLength) staging=new Uint8Array(data.byteLength)
-        staging.set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength))
+        received=get()?.stage(data)
         stats.modelMs+=performance.now()-start
         stats.modelBytes+=data.byteLength
-        received=data.byteLength
       } catch(e) { fail(e) }
       return
     }
@@ -361,13 +398,13 @@ export function modelCalls(context:()=>WebGL2RenderingContext|undefined,get:()=>
   }
   return {
     Java_WebGLPoses_release(id:number) { get()?.release(id) },
-    Java_WebGLModels_stage(length:number) { bytes=length; received=0 },
+    Java_WebGLModels_stage(length:number) { bytes=length; received=undefined },
     Java_WebGLModels_prime() {
       bytes=0
       const pass=get()
       if (!pass || !received) return 0
       try {
-        pass.prime(staging.subarray(0,received))
+        pass.prime(received)
         return 1
       } catch(e) {
         console.warn('[WebGL] Pose warmup failed',e)
@@ -380,7 +417,9 @@ export function modelCalls(context:()=>WebGL2RenderingContext|undefined,get:()=>
       if (!pass || !received) return fail('Missing model buffer')
       try {
         const start=performance.now()
-        pass.consume(staging.subarray(0,received))
+        pass.useWasm=stats.useWasm
+        pass.consume(received)
+        received=undefined
         stats.modelMs+=performance.now()-start
         pass.draw(h,s,l,a)
         stats.poseRefs=pass.references
@@ -388,6 +427,8 @@ export function modelCalls(context:()=>WebGL2RenderingContext|undefined,get:()=>
         stats.poseUploads=pass.gpuUploads
         stats.models=pass.models
         stats.modelReuses=pass.reuses
+        stats.modelCulls=pass.culled
+        stats.accelerated=pass.accelerated
         stats.modelDraws=pass.draws
         stats.modelTriangles=pass.triangles
         return 1

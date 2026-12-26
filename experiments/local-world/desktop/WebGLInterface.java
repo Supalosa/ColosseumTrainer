@@ -1,11 +1,12 @@
 import java.awt.Image;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.client.plugins.gpu.GpuPlugin;
-import net.runelite.client.plugins.gpu.GpuPluginConfig;
-import net.runelite.client.plugins.gpu.config.UIScalingMode;
 import net.runelite.client.ui.ClientUI;
 import net.runelite.client.ui.DrawManager;
 import net.runelite.rlawt.AWTContext;
@@ -15,17 +16,18 @@ import static org.lwjgl.opengl.GL33C.*;
  * AWT owns the actual display swap and RuneLite's screenshot callbacks. */
 final class WebGLInterface {
     private static native int bind();
+    private static native int bindPixels(int width,int height);
     private static native int compose(int overlay, int width, int height, int targetWidth,
         int targetHeight, int linear, int intensity);
 
     private Access access;
     private boolean failed;
 
-    boolean draw(GpuPlugin plugin, int overlay) {
+    boolean draw(GpuPlugin plugin, WebGLSettings config, int overlay) {
         if (failed) return false;
         try {
             if (access==null) access=new Access(plugin);
-            return access.draw(overlay);
+            return access.draw(config,overlay);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             // Keep the native renderer available if a future client changes the ABI.
             failed=true;
@@ -46,7 +48,6 @@ final class WebGLInterface {
         private final Client client;
         private final ClientUI ui;
         private final DrawManager draws;
-        private final GpuPluginConfig config;
         private final AWTContext awt;
         private final Method prepare=GpuPlugin.class.getDeclaredMethod("prepareInterfaceTexture",int.class,int.class);
         private final Method screenshot=GpuPlugin.class.getDeclaredMethod("screenshot");
@@ -61,7 +62,6 @@ final class WebGLInterface {
             client=(Client)field("client").get(plugin);
             ui=(ClientUI)field("clientUI").get(plugin);
             draws=(DrawManager)field("drawManager").get(plugin);
-            config=(GpuPluginConfig)field("config").get(plugin);
             awt=(AWTContext)field("awtContext").get(plugin);
             texture=field("interfaceTexture").getInt(plugin);
             vao=field("vaoUiHandle").getInt(plugin);
@@ -87,7 +87,34 @@ final class WebGLInterface {
             }
         }
 
-        boolean draw(int overlay) throws ReflectiveOperationException {
+        private IntBuffer pixels;
+        private int pixelWidth, pixelHeight;
+
+        private void upload(int width,int height) throws ReflectiveOperationException {
+            var buffer=client.getBufferProvider();
+            // RuneLite owns texture allocation, including on resize. Keep
+            // its PBO path for mismatched buffers and unsupported contexts.
+            if (pixelWidth!=width || pixelHeight!=height) {
+                prepare.invoke(plugin,width,height);
+                if (ByteOrder.nativeOrder()!=ByteOrder.LITTLE_ENDIAN) return;
+                pixelWidth=width;
+                pixelHeight=height;
+                pixels=ByteBuffer.allocateDirect(width*height*4).order(ByteOrder.nativeOrder()).asIntBuffer();
+                return;
+            }
+            if (buffer.getWidth()!=width || buffer.getHeight()!=height || bindPixels(width,height)==0) {
+                prepare.invoke(plugin,width,height);
+                return;
+            }
+            try {
+                pixels.clear().put(buffer.getPixels(),0,width*height).flip();
+                glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+            } finally {
+                glBindTexture(GL_TEXTURE_2D,0);
+            }
+        }
+
+        boolean draw(WebGLSettings config,int overlay) throws ReflectiveOperationException {
             // The original draw lazily loads texture arrays and handles loading screens.
             if (client.getGameState()!=GameState.LOGGED_IN || !valid.getBoolean(plugin)
                     || textures.getInt(plugin)<=0) return false;
@@ -115,16 +142,17 @@ final class WebGLInterface {
                 boundWidth=targetWidth;
                 boundHeight=targetHeight;
             }
-            // WasmGC cannot pass int[] to a JS native. Keep RuneLite's bulk PBO
-            // transfer so overlays and every widget arrive in one texture.
-            prepare.invoke(plugin,width,height);
-            UIScalingMode mode=config.uiScalingMode();
-            int linear=mode==UIScalingMode.LINEAR || mode==UIScalingMode.HYBRID ? 1 : 0;
-            if (compose(overlay,width,height,targetWidth,targetHeight,linear,config.colorBlindIntensity())==0) {
+            FrameTiming timing=FrameTiming.INSTANCE;
+            long start=timing==null ? 0 : System.nanoTime();
+            upload(width,height);
+            if (timing!=null) timing.uploadTime=System.nanoTime()-start;
+            if (compose(overlay,width,height,targetWidth,targetHeight,config.linear,config.intensity)==0) {
                 boundScene=-1;
                 return false;
             }
+            if (timing!=null) start=System.nanoTime();
             awt.swapBuffers();
+            if (timing!=null) timing.swapTime=System.nanoTime()-start;
             draws.processDrawComplete(this::screenshot);
             glBindFramebuffer(GL_FRAMEBUFFER,awt.getFramebuffer(false));
             return true;

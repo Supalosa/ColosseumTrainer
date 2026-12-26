@@ -3,13 +3,14 @@
 // UI shader still handles stretching, colour correction and screen fades.
 const WIDTH=241, HEIGHT=308
 
-class Panel {
+class UiBlit {
   private readonly framebuffer:WebGLFramebuffer
   private readonly texture:WebGLTexture
   private readonly program:WebGLProgram
   private target?:WebGLTexture
   private sampler:WebGLUniformLocation|null
-  constructor(private gl:WebGL2RenderingContext,rgba:Uint8Array) {
+  constructor(private gl:WebGL2RenderingContext,readonly width:number,readonly height:number,
+    rgba:Uint8Array|null) {
     const fbo=gl.createFramebuffer(),tex=gl.createTexture(),program=gl.createProgram()
     if (!fbo || !tex || !program) throw Error('Cannot allocate panel')
     this.framebuffer=fbo
@@ -34,7 +35,7 @@ precision highp float;
 in vec2 uv;
 uniform sampler2D panel;
 out vec4 pixel;
-void main(){pixel=texture(panel,uv);}`)
+void main(){pixel=texture(panel,uv)${rgba?'':'.bgra'};}`)
     gl.linkProgram(program)
     if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) || 'Panel shader')
     this.sampler=gl.getUniformLocation(program,'panel')
@@ -47,7 +48,7 @@ void main(){pixel=texture(panel,uv);}`)
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null)
       keys.forEach(k=>gl.pixelStorei(k,k===gl.UNPACK_ALIGNMENT?4:0))
       gl.bindTexture(gl.TEXTURE_2D,tex)
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,WIDTH,HEIGHT,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
     } finally {
@@ -68,17 +69,27 @@ void main(){pixel=texture(panel,uv);}`)
       this.target=target
     } finally { gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,previous) }
   }
-  draw(width:number,height:number) {
+  bindSource() {
+    this.gl.bindTexture(this.gl.TEXTURE_2D,this.texture)
+  }
+  dispose() {
+    this.gl.deleteTexture(this.texture)
+    this.gl.deleteFramebuffer(this.framebuffer)
+    this.gl.deleteProgram(this.program)
+  }
+  draw(width:number,height:number,backdrop:boolean) {
     const gl=this.gl
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.framebuffer)
-    gl.viewport(width-WIDTH,height-HEIGHT,WIDTH,HEIGHT)
+    gl.viewport(width-this.width,height-this.height,this.width,this.height)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D,this.texture)
     gl.useProgram(this.program)
     gl.uniform1i(this.sampler,0)
     gl.bindVertexArray(null)
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE_MINUS_DST_ALPHA,gl.ONE)
+    if (backdrop) {
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE_MINUS_DST_ALPHA,gl.ONE)
+    } else gl.disable(gl.BLEND)
     gl.drawArrays(gl.TRIANGLES,0,3)
     gl.disable(gl.BLEND)
     gl.bindTexture(gl.TEXTURE_2D,null)
@@ -87,7 +98,8 @@ void main(){pixel=texture(panel,uv);}`)
 
 export function widgetCalls(getUI:()=>{gl:WebGL2RenderingContext,texture:WebGLTexture}|undefined,
   stats:{widgetDraws:number,widgetError:string}) {
-  let stage:Uint8Array|undefined, panel:Panel|undefined, pending=false
+  let stage:Uint8Array|undefined, panel:UiBlit|undefined, pending=false
+  let upload:UiBlit|undefined, convert=false
   let x=0,y=0,w=0,h=0,offset=0,tile=false
   const put=(c:number)=>{
     if (offset>=w*h) return
@@ -105,14 +117,40 @@ export function widgetCalls(getUI:()=>{gl:WebGL2RenderingContext,texture:WebGLTe
       }
   }
   return {
-    reset() { pending=false },
+    reset() { pending=convert=false },
     flush(width:number,height:number) {
+      if (convert) {
+        convert=false
+        upload!.draw(width,height,false)
+      }
       if (!pending) return
       pending=false
-      panel!.draw(width,height)
+      panel!.draw(width,height,true)
       stats.widgetDraws++
     },
     natives:{
+      // Little-endian ARGB arrives as BGRA bytes. Swap channels in the
+      // shader before drawing the panel or applying RuneLite UI scaling.
+      Java_WebGLInterface_bindPixels(width:number,height:number) {
+        convert=false
+        const ui=getUI()
+        if (!ui || ui.gl.isContextLost() || stats.widgetError) return 0
+        try {
+          if (upload && (upload.width!==width || upload.height!==height)) {
+            upload.dispose()
+            upload=undefined
+          }
+          upload??=new UiBlit(ui.gl,width,height,null)
+          upload.bind(ui.texture)
+          upload.bindSource()
+          convert=true
+          return 1
+        } catch(e) {
+          stats.widgetError=String(e)
+          console.warn('[WebGL] Using RuneLite interface upload',e)
+          return 0
+        }
+      },
       Java_SidePanel_sprite(left:number,top:number,width:number,height:number,repeat:number){
         if (repeat) stage=new Uint8Array(WIDTH*HEIGHT*4)
         x=left;y=top;w=width;h=height;offset=0;tile=!!repeat
@@ -125,7 +163,7 @@ export function widgetCalls(getUI:()=>{gl:WebGL2RenderingContext,texture:WebGLTe
         if (!ui || stats.widgetError || ui.gl.isContextLost()) return 0
         try {
           if (!panel && stage) {
-            panel=new Panel(ui.gl,stage)
+            panel=new UiBlit(ui.gl,WIDTH,HEIGHT,stage)
             stage=undefined
           }
           if (!panel) return 0

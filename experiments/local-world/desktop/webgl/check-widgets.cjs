@@ -35,9 +35,15 @@ async function main(){
         gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
         return [...rgba]
       }
-      return {stats,pixels:[[565,203],[544,195],[743,475],[744,475],[526,205],[527,205]].map(a=>pixel(...a)),error:gl.getError()}
+      const before=[[565,203],[544,195],[743,475],[744,475],[526,205],[527,205]].map(a=>pixel(...a))
+      const bound=calls.natives.Java_WebGLInterface_bindPixels(765,503)
+      gl.texSubImage2D(gl.TEXTURE_2D,0,565,203,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([73,42,17,255]))
+      send('queue')
+      calls.flush(765,503)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING))
+      return {stats,bound,pixels:before,converted:[pixel(565,203),pixel(544,195)],error:gl.getError()}
     })
-    assert.deepEqual(result,{stats:{widgetDraws:1,widgetError:''},error:0,
+    assert.deepEqual(result,{stats:{widgetDraws:2,widgetError:''},error:0,bound:1,converted:[[17,42,73,255],[53,26,13,106]],
       pixels:[[12,34,56,255],[53,26,13,106],[53,26,13,106],[0,0,0,0],[255,0,51,255],[0,0,0,0]]})
     console.log('Widget position, tile bounds, foreground ordering and reset passed')
   } finally {await browser.close()}

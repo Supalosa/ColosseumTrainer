@@ -1,5 +1,6 @@
 import com.google.inject.Injector;
 import net.runelite.api.Client;
+import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.ui.overlay.OverlayRenderer;
 import java.awt.Graphics;
@@ -20,6 +21,7 @@ final class TimedCallbacks implements Callbacks {
 
     private SceneOverlayTiming scene;
     private final SidePanel panel;
+    private final ChatPanel chat;
     private final Client game;
     private static final boolean FAST_MAP = Boolean.getBoolean("fortis.fastMinimap");
     private boolean restoreZoom;
@@ -27,10 +29,13 @@ final class TimedCallbacks implements Callbacks {
     TimedCallbacks(Client game, FrameTiming timing, Injector injector) {
         this.game=game;
         panel=new SidePanel(game);
+        chat=new ChatPanel(game);
         this.hooks = game.getCallbacks();
         try {
-            scene = new SceneOverlayTiming(game, timing, injector.getInstance(OverlayManager.class),
-                injector.getInstance(OverlayRenderer.class));
+            OverlayRenderer renderer=injector.getInstance(OverlayRenderer.class);
+            if (Boolean.getBoolean("fortis.webglAvailable"))
+                OverlayFonts.install(renderer,injector.getInstance(EventBus.class));
+            scene = new SceneOverlayTiming(game, timing, injector.getInstance(OverlayManager.class),renderer);
         } catch (ReflectiveOperationException | RuntimeException e) {
             System.err.println("[desktop] Overlay timing unavailable: " + e);
         }
@@ -65,7 +70,8 @@ final class TimedCallbacks implements Callbacks {
     public void drawInterface(int id, List<WidgetItem> items) {
         restore();
         long start = timing==null ? 0 : System.nanoTime();
-        hooks.drawInterface(id, items);
+        if (scene==null || id!=game.getTopLevelInterfaceId() || !scene.drawInterface(id,items))
+            hooks.drawInterface(id, items);
         if (timing!=null) {
             long end=System.nanoTime();
             timing.interfaceHooks+=end-start;
@@ -80,6 +86,7 @@ final class TimedCallbacks implements Callbacks {
             restoreZoom=false;
         }
         panel.restore();
+        chat.restore();
     }
 
     public void drawLayer(Widget widget, List<WidgetItem> items) {
@@ -87,6 +94,7 @@ final class TimedCallbacks implements Callbacks {
         long start = timing == null ? 0 : System.nanoTime();
         hooks.drawLayer(widget, items);
         if (timing != null) timing.layerHooks += System.nanoTime() - start;
+        chat.afterLayer(widget.getId());
         // In revision 243, layer 161:28 immediately precedes the minimap.
         // At four pixels per tile the client already has a full-size map.
         // Use its normal masked rotation and live dots, restoring the zoom

@@ -4,6 +4,8 @@ import java.lang.reflect.Method;
 import java.util.AbstractCollection;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
+import net.runelite.api.widgets.WidgetItem;
 import net.runelite.api.Client;
 import net.runelite.api.MainBufferProvider;
 import net.runelite.client.callback.Hooks;
@@ -22,7 +24,8 @@ final class SceneOverlayTiming extends AbstractCollection<Overlay> {
     private final OverlayRenderer renderer;
     private final Method graphics, layer, render;
     private Collection<Overlay> overlays;
-    private PolygonGraphics polygons;
+    private PolygonGraphics polygons, interfaceGraphics;
+    private boolean useStockInterface;
     private WebGLOverlays commands;
     static final boolean CACHE = Boolean.getBoolean("fortis.tileCache");
 
@@ -39,6 +42,32 @@ final class SceneOverlayTiming extends AbstractCollection<Overlay> {
         graphics.setAccessible(true);
         layer.setAccessible(true);
         render.setAccessible(true);
+    }
+
+    // Same dispatch as Hooks.drawInterface. Keep all plugins on the live UI
+    // buffer so menus and other foreground graphics can still cover the dots.
+    boolean drawInterface(int id,List<WidgetItem> items) {
+        if (useStockInterface || !(game.getDrawCallbacks() instanceof LockedGpu) ||
+                !((LockedGpu)game.getDrawCallbacks()).overlaysActive()) return false;
+        try {
+            var buffer=game.getBufferProvider();
+            Graphics2D g=(Graphics2D)graphics.invoke(null,buffer);
+            if (interfaceGraphics==null || !interfaceGraphics.matches(g,buffer.getPixels(),buffer.getWidth(),buffer.getHeight())) {
+                interfaceGraphics=new PolygonGraphics(g,buffer.getPixels(),buffer.getWidth(),buffer.getHeight());
+                interfaceGraphics.cacheDots=true;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            useStockInterface=true;
+            System.err.println("[desktop] Using RuneLite interface hooks: "+e);
+            return false;
+        }
+        try {
+            renderer.renderAfterInterface(interfaceGraphics,id,items);
+        } catch (RuntimeException e) {
+            // As in Hooks, never replay a partially rendered overlay list.
+            e.printStackTrace();
+        }
+        return true;
     }
 
     @SuppressWarnings("unchecked")

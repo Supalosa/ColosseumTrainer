@@ -27,16 +27,19 @@ assert.equal(sorter.sort(new Int32Array(6501),2,0,0,65536,0,65536),0)
 
 // Use the native adapter for Java model registration and the direct TS
 // entry point for actor draws. Validate the actual order and GL state.
-const calls=[]
+const calls=[],programs=[]
+const buffers=new Map()
 let program='stock',vao='zone',depth=true,base,tint,indices,elements,deleted
 const gl={
   CURRENT_PROGRAM:1, VERTEX_ARRAY_BINDING:2, ELEMENT_ARRAY_BUFFER:3, TRIANGLES:4, UNSIGNED_INT:5,
   getUniformLocation:(_,name)=>name,
   getParameter:id=>id===1 ? program : vao,
-  useProgram:p=>{program=p},
+  useProgram:p=>{program=p;programs.push(p)},
   bindVertexArray:v=>{vao=v},
-  createBuffer:()=>42,deleteBuffer:b=>{deleted=b},bindBuffer:(_,b)=>{elements=b},
-  bufferData:(_,data,usage,offset,count)=>{indices=[...data.slice(offset,offset+count)]},
+  createBuffer:()=>{const b={}; buffers.set(b,null); return b},
+  deleteBuffer:b=>{assert.ok(buffers.delete(b));deleted=b},
+  bindBuffer:(_,b)=>{elements=b; indices=buffers.get(b)},
+  bufferData:(_,data,usage,offset,count)=>{indices=[...data.slice(offset,offset+count)]; buffers.set(elements,indices)},
   uniform3i:(_,x,y,z)=>{base=[x,y,z]},
   uniform4i:(_,h,s,l,a)=>{tint=[h,s,l,a]},
   uniformMatrix4fv:()=>{},
@@ -46,7 +49,7 @@ const gl={
     calls.push({vao,base,first,count})
   },
   drawElements:(mode,count,type,offset)=>{
-    assert.equal(program,'scene'); assert.equal(depth,false); assert.equal(elements,42)
+    assert.equal(program,'scene'); assert.equal(depth,false); assert.ok(buffers.has(elements))
     assert.equal(count,indices.length)
     calls.push({vao,base,indices})
   }
@@ -74,6 +77,7 @@ assert.deepEqual(calls.splice(0),[
   {vao:'zone',base:[1024,0,0],indices:[6,7,8,3,4,5]},
   {vao:'actor',base:[0,0,0],first:0,count:6}
 ])
+pass.finish()
 assert.equal(program,'stock'); assert.equal(elements,null); assert.equal(depth,true)
 assert.equal(pass.sortedFaces,2); assert.equal(pass.dynamicDraws,2)
 assert.equal(pass.triangles,5)
@@ -84,6 +88,11 @@ assert.deepEqual(tint,[0,0,0,0])
 pass.begin(3072,0,0,0,0,2,new Set())
 assert.equal(pass.draw(1,0,0),7)
 pass.draw(1,0,1)
+assert.equal(program,'scene')
+assert.equal(depth,false)
+pass.finish()
+assert.deepEqual(programs,['scene','stock','scene','stock'])
+assert.equal(depth,true)
 assert.deepEqual(calls.splice(0),[
   {vao:'zone',base:[1024,0,0],first:3,count:6},
   {vao:'zone',base:[1024,0,0],first:9,count:3}
@@ -99,6 +108,7 @@ pass.faces(0)
 pass.orient(0,65536,0,65536,8,9,10,11)
 assert.equal(pass.draw(1,0,0),1)
 assert.equal(pass.draw(2,0,0),3)
+pass.finish()
 assert.deepEqual(calls.splice(0),[{vao:'crossing',base:[1024,0,0],first:18,count:3}])
 assert.deepEqual(tint,[0,0,0,0])
 pass.begin(1400,0,500,0,0,2,new Set())
@@ -129,6 +139,88 @@ invoke('faces',0,0,0,0,0,0,0,0,6037248,14081644)
 invoke('faces',pack(0,0,2),pack(0,0,1),0,0,0,0,0,0,6037248,14081644)
 pass.draw(0,0,0)
 assert.deepEqual(calls[0].indices.slice(0,6),[24,25,26,27,28,29])
+// A translation preserving batch order can reuse indices. A yaw change
+// must sort again, even though the visible models have not changed.
+const uploads=pass.uploadedOrders,hits=pass.reusedOrders
+const original=calls.shift()
+pass.begin(20,0,10,0,0,0,new Set())
+pass.draw(0,0,0)
+assert.deepEqual(calls.shift(),original)
+assert.equal(pass.uploadedOrders,uploads)
+assert.equal(pass.reusedOrders,hits+1)
+pass.begin(20,0,10,0,0,0,new Set())
+pass.orient(0,-65536,0,65536,0,0,0,0)
+pass.draw(0,0,0)
+assert.equal(pass.uploadedOrders,uploads+1)
+assert.deepEqual(calls.shift().indices.slice(-6),[27,28,29,24,25,26])
+pass.begin(20,0,10,0,0,0,new Set())
+vao='replacement'
+pass.register(0,0,1)
+pass.model(0,0,0,0,9,3,-1,-1,-1,-1,-1,5)
+pass.faces(0)
+pass.draw(0,0,0)
+assert.equal(pass.uploadedOrders,uploads+2)
+assert.deepEqual(calls.shift(),{vao:'replacement',base:[0,0,0],indices:[9,10,11]})
+pass.reset()
+// The same leading model is insufficient. Hiding the last roof must
+// invalidate the draw, even if the camera is fixed.
+pass.begin(0,0,0,0,0,1,new Set())
+vao='roofs'
+pass.register(0,0,1)
+for (const [first,y,roof] of [[0,50,4],[6,20,5]]) {
+  pass.model(1,0,y,0,first,3,roof,-1,-1,-1,-1,5)
+  pass.faces(0)
+}
+for (const hidden of [[],[5],[],[]]) {
+  pass.begin(0,0,0,0,0,1,new Set(hidden))
+  pass.draw(0,0,1)
+  assert.deepEqual(calls.shift().indices,hidden.length ? [0,1,2] : [0,1,2,6,7,8])
+}
+// Keep a second pass that always rebuilds orders. Compare the submitted
+// indices across camera angles, order changes, roof toggles and distance.
+const fresh=new AlphaPass(gl,'scene')
+const populate=p=>{
+  vao='mixed'
+  p.register(0,0,1)
+  for (let k=0;k<12;k++) {
+    p.model(1,k*80,k*10,600-k*40,k*9,6,k,-1,-1,-1,-1,16)
+    p.faces(pack(1,0,3),pack(-1,2,-3))
+  }
+}
+pass.reset()
+populate(pass)
+let reused=pass.reusedOrders
+for (let i=0;i<240;i++) {
+  const t=i>>1
+  const draw=p=>{
+    p.begin(t%5===0 ? 2500 : (t*67)%1100,0,0,0,0,1,new Set([t%12]))
+    p.orient(Math.round(Math.sin(t)*65536),Math.round(Math.cos(t)*65536),0,65536,0,0,0,0)
+    p.draw(0,0,1)
+    p.finish()
+    return calls.splice(0)
+  }
+  fresh.reset()
+  populate(fresh)
+  assert.deepEqual(draw(pass),draw(fresh))
+}
+assert.ok(pass.reusedOrders>=reused+120)
+fresh.dispose()
+pass.reset()
+// Bound the resident buffers even after many zone replacements.
+for (let i=0;i<160;i++) {
+  pass.begin(0,0,0,0,0,0,new Set())
+  vao='zone'+i
+  pass.register(0,0,1)
+  pass.model(0,0,0,0,i*3,3,-1,-1,-1,-1,-1,5)
+  pass.faces(0)
+  pass.draw(0,0,0)
+  assert.deepEqual(calls.shift().indices,[i*3,i*3+1,i*3+2])
+}
+assert.equal(buffers.size,128)
 pass.dispose()
-assert.equal(deleted,42)
+assert.equal(program,'stock')
+assert.equal(depth,true)
+assert.deepEqual(tint,[0,0,0,0])
+assert.ok(deleted)
+assert.equal(buffers.size,0)
 console.log('WebGL alpha sorting, visibility, multizone ordering, mixed VAOs and GL state passed')

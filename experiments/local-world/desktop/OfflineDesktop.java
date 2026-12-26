@@ -141,7 +141,6 @@ public final class OfflineDesktop implements ClientConfiguration {
                 builtins.add(net.runelite.client.plugins.itemstats.ItemStatPlugin.class);
                 builtins.add(net.runelite.client.plugins.statusbars.StatusBarsPlugin.class);
                 builtins.add(net.runelite.client.plugins.boosts.BoostsPlugin.class);
-                builtins.add(net.runelite.client.plugins.animsmoothing.AnimationSmoothingPlugin.class);
             }
             if (Boolean.getBoolean("fortis.webglAvailable")) builtins.add(WebGLGpuPlugin.class);
             plugins.loadPlugins(builtins,null);

@@ -77,7 +77,7 @@ async function check() {
       const started=Date.now()
       await button('Start training')
       await page.waitForFunction(()=>/gpu=true ready=true root=164 .*controls=true /.test(document.querySelector('#status').title),null,{timeout:300000})
-      assert.match(await page.locator('#status').getAttribute('title'),full ? / plugins=130 / : / plugins=19 /)
+      assert.match(await page.locator('#status').getAttribute('title'),full ? / plugins=130 / : / plugins=20 /)
       assert.equal(await page.locator('#status').getAttribute('data-state'),'LOGGED_IN')
       await page.locator('#loading').waitFor({state:'detached',timeout:60000})
       console.log('Start training to playable controls', (Date.now()-started)/1000, 'seconds')

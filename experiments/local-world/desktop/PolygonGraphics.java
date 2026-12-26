@@ -296,7 +296,36 @@ final class PolygonGraphics extends Graphics2D {
     public void drawOval(int a, int b, int c, int d) {
         if (webgl==null) g.drawOval(a, b, c, d); else draw(new Ellipse2D.Double(a,b,c,d));
     }
+    boolean cacheDots;
+    private final Map<Color,BufferedImage> dots=new java.util.HashMap<>();
+
+    // OverlayUtil.renderMinimapLocation paints two opaque 4px antialiased
+    // ovals. Cache only the source coverage. Java2D clips and composites
+    // against the current minimap at the plugin's current coordinates.
+    private boolean dot(int x,int y) {
+        if (!(g.getPaint() instanceof Color) || g.getColor().getAlpha()!=255 ||
+                !AlphaComposite.SrcOver.equals(g.getComposite()) ||
+                g.getRenderingHint(RenderingHints.KEY_ANTIALIASING)!=RenderingHints.VALUE_ANTIALIAS_ON ||
+                g.getRenderingHint(RenderingHints.KEY_STROKE_CONTROL)!=RenderingHints.VALUE_STROKE_DEFAULT ||
+                !g.getTransform().isIdentity()) return false;
+        Color color=g.getColor();
+        BufferedImage tile=dots.get(color);
+        if (tile==null) {
+            if (dots.size()>=32) dots.clear();
+            tile=new BufferedImage(4,4,BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D small=tile.createGraphics();
+            try {
+                small.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+                small.setColor(color);
+                small.fillOval(0,0,4,4);
+            } finally { small.dispose(); }
+            dots.put(color,tile);
+        }
+        return g.drawImage(tile,x,y,null);
+    }
+
     public void fillOval(int a, int b, int c, int d) {
+        if (cacheDots && c==4 && d==4 && dot(a,b)) return;
         if (webgl==null) g.fillOval(a, b, c, d); else fill(new Ellipse2D.Double(a,b,c,d));
     }
     public void drawArc(int a, int b, int c, int d, int e, int f) {

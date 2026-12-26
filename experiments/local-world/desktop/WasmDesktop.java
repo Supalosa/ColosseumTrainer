@@ -2,7 +2,8 @@
 // Keep the polling loop in Java. Only synchronous primitive calls cross to JS.
 public final class WasmDesktop {
     static native int pendingFrames();
-    private static native int nextChar();
+    private static native int nextLength();
+    private static native int nextWord(int offset);
     private static native boolean keybinds();
     private static native void chars(int a, int b, int c, int d);
     private static int packed(String text, int i) {
@@ -30,11 +31,17 @@ public final class WasmDesktop {
     }
 
     static void receiveTick(WorldSession session) {
-        int c = nextChar();
-        if (c < 0) return;
-        StringBuilder frame = new StringBuilder();
-        do { frame.append((char)c); } while ((c=nextChar()) >= 0);
-        session.receive(frame.toString());
+        int length=nextLength();
+        if (length<0) return;
+        byte[] frame=new byte[length];
+        for (int i=0;i<length;i+=4) {
+            int word=nextWord(i);
+            frame[i]=(byte)word;
+            if (i+1<length) frame[i+1]=(byte)(word>>>8);
+            if (i+2<length) frame[i+2]=(byte)(word>>>16);
+            if (i+3<length) frame[i+3]=(byte)(word>>>24);
+        }
+        session.receive(frame);
     }
 
     public static void main(String[] args) throws Exception {

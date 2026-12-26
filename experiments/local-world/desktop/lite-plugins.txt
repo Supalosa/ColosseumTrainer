@@ -1,4 +1,5 @@
 net.runelite.client.plugins.config.ConfigPlugin
+net.runelite.client.plugins.animsmoothing.AnimationSmoothingPlugin
 net.runelite.client.plugins.antidrag.AntiDragPlugin
 net.runelite.client.plugins.camera.CameraPlugin
 net.runelite.client.plugins.entityhider.EntityHiderPlugin

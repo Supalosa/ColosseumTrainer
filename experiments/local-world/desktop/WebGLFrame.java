@@ -5,7 +5,6 @@ import net.runelite.api.GameState;
 import net.runelite.api.Scene;
 import net.runelite.api.WorldView;
 import net.runelite.client.plugins.gpu.GpuPlugin;
-import net.runelite.client.plugins.gpu.GpuPluginConfig;
 import net.runelite.client.ui.ClientUI;
 
 /** Bootstrap on RuneLite's FBO, UBO and texture array. A change to the
@@ -47,13 +46,11 @@ final class WebGLFrame {
         private final Field aa=field(GpuPlugin.class,"lastAntiAliasingMode");
         private final Field filter=field(GpuPlugin.class,"lastAnisotropicFilteringLevel");
         private final Client client;
-        private final GpuPluginConfig config;
         private final ClientUI ui;
         private int retainedProgram,retainedFbo,retainedTextures;
 
         Bindings(GpuPlugin gpu) throws ReflectiveOperationException {
             client=(Client)field(GpuPlugin.class,"client").get(gpu);
-            config=(GpuPluginConfig)field(GpuPlugin.class,"config").get(gpu);
             ui=(ClientUI)field(GpuPlugin.class,"clientUI").get(gpu);
         }
 
@@ -64,13 +61,13 @@ final class WebGLFrame {
             return retainedFbo>0 && retainedProgram>0 && retainedTextures>0 && retain()!=0;
         }
 
-        boolean begin(GpuPlugin gpu, Scene scene, float x, float y, float z, float pitch,
+        boolean begin(GpuPlugin gpu, WebGLSettings config, Scene scene, float x, float y, float z, float pitch,
                 float yaw, int min, int level, int max, Set<Integer> roofs) throws IllegalAccessException {
             if (client.getGameState()!=GameState.LOGGED_IN || scene.getSkybox()!=null
-                || config.numThreads()!=0 || client.getTopLevelWorldView().worldEntities().iterator().hasNext()
+                || config.threads!=0 || client.getTopLevelWorldView().worldEntities().iterator().hasNext()
                 || program.getInt(null)!=retainedProgram || fbo.getInt(gpu)!=retainedFbo
-                || textures.getInt(gpu)!=retainedTextures || aa.get(gpu)!=config.antiAliasingMode()
-                || filter.getInt(gpu)!=config.anisotropicFilteringLevel() || !valid.getBoolean(gpu)) return false;
+                || textures.getInt(gpu)!=retainedTextures || aa.get(gpu)!=config.aa
+                || filter.getInt(gpu)!=config.filter || !valid.getBoolean(gpu)) return false;
             int cw=client.getCanvasWidth(), ch=client.getCanvasHeight();
             var stretch=client.isStretchedEnabled() ? client.getStretchedDimensions() : null;
             if (cw<=0 || ch<=0 || width.getInt(gpu)!=(stretch==null ? cw : stretch.width)
@@ -90,17 +87,17 @@ final class WebGLFrame {
             int yAngle=client.getCameraYaw(), pAngle=client.getCameraPitch();
             cameraYaw.setInt(gpu,yAngle);
             cameraPitch.setInt(gpu,pAngle);
-            int distance=Math.max(0,Math.min(184,config.drawDistance()));
+            int distance=config.distance;
             scene.setDrawDistance(distance);
             var dpi=ui.getGraphicsConfiguration().getDefaultTransform();
             return start(x,y,z,pitch,yaw,yAngle,pAngle,client.getScale(),
                 client.getViewportXOffset(),client.getViewportYOffset(),client.getViewportWidth(),
                 client.getViewportHeight(),cw,ch,stretch==null ? 0 : stretch.width,
                 stretch==null ? 0 : stretch.height,(float)dpi.getScaleX(),(float)dpi.getScaleY(),
-                client.getSkyboxColor(),config.fogDepth(),distance,client.getExpandedMapLoading(),
-                (float)client.getTextureProvider().getBrightness(),config.smoothBanding()?0:1,
-                config.brightTextures()?1:0,client.getGameCycle(),config.colorBlindMode().ordinal(),
-                config.colorBlindIntensity())!=0;
+                client.getSkyboxColor(),config.fog,distance,client.getExpandedMapLoading(),
+                (float)client.getTextureProvider().getBrightness(),config.banding,
+                config.light,client.getGameCycle(),config.mode,
+                config.intensity)!=0;
         }
     }
 
@@ -117,11 +114,11 @@ final class WebGLFrame {
         }
     }
 
-    boolean begin(GpuPlugin plugin, Scene scene, float x, float y, float z, float pitch,
+    boolean begin(GpuPlugin plugin, WebGLSettings config, Scene scene, float x, float y, float z, float pitch,
             float yaw, int min, int level, int max, Set<Integer> roofs) {
         if (!ready || scene.getWorldViewId()!=WorldView.TOPLEVEL) return false;
         try {
-            active=bindings.begin(plugin,scene,x,y,z,pitch,yaw,min,level,max,roofs);
+            active=bindings.begin(plugin,config,scene,x,y,z,pitch,yaw,min,level,max,roofs);
             return active;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             disable(e);

@@ -61,7 +61,11 @@ public final class WorldSession {
     }
 
     void receive(String base64Frame) {
-        if (!inbox.offer(Base64.getDecoder().decode(base64Frame)))
+        receive(Base64.getDecoder().decode(base64Frame));
+    }
+
+    void receive(byte[] frame) {
+        if (!inbox.offer(frame))
             throw new IllegalStateException("Local server backlog");
     }
 

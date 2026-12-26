@@ -9,8 +9,18 @@ import {delimiter,join} from 'node:path'
 // Use the same esbuild as compile.sh, independent of any running browser.
 const cwd=fileURLToPath(new URL('..', import.meta.url))
 const run=promisify(execFile)
+let kernel=''
+if (process.argv.includes('--wasm')) {
+  const dir=await mkdtemp(join(tmpdir(),'webgl-kernel-'))
+  try {
+    kernel=(await run('bash',['webgl/mesh.sh',join(dir,'mesh.wasm')],{cwd})).stdout
+    assert.ok(kernel,'Install Rust with the wasm32-unknown-unknown target')
+  } finally {
+    await rm(dir,{recursive:true,force:true})
+  }
+}
 const {stdout:js}=await run('../../../../osrs-sdk/node_modules/.bin/esbuild',
-  ['webgl/dynamic.ts','--format=esm','--bundle'],{cwd,encoding:'buffer'})
+  ['webgl/dynamic.ts','--format=esm','--bundle','--define:MODEL_WASM='+JSON.stringify(kernel)],{cwd,encoding:'buffer'})
 const {DynamicPass}=await import('data:text/javascript;base64,'+js.toString('base64'))
 
 // Deliberately reuse vertices, include back-facing, flat, hidden and
@@ -50,6 +60,10 @@ for (const orientation of [0,387,512,2047]) {
     {model:{...textured,transparencies:null,textures:null,textureFaces:null,bias:null},
       pose:{...base,sorted:false}}
   )
+}
+for (const {model,pose} of [...poses]) if (pose.sorted) {
+  poses.push({model:{...model,textureFaces:null,amount:0},pose},
+    {model:{...model,textureFaces:null,textures:null,bias:null,amount:0},pose})
 }
 async function compareWithRuneLite() {
   const dir=await mkdtemp(join(tmpdir(),'webgl-models-'))
@@ -113,6 +127,7 @@ for (const [index,{pose}] of poses.entries()) {
     assert.deepEqual(alphas[0].slice(7),[0,alpha.length/6])
   }
 }
+assert.equal(pass.accelerated,kernel ? 32 : 0)
 // One shared camera, three consecutive records in one upload. Check
 // padding, concatenated data and relative alpha offsets between models.
 const batch=oracle.slice(0,3)
@@ -140,6 +155,23 @@ pass.draw(0,0,0,0)
 assert.equal(pass.reuses,1)
 assert.ok(uploads.length>0)
 console.log('RuneLite model upload comparison passed', {cases:poses.length,words})
+
+// Reuse CheerpJ's input immediately after staging. Alternate the batch
+// size and change its last record without changing the packet length.
+const stagedPass=new DynamicPass(gl,{}, {add(){}})
+for (const [index,records] of [batch,batch,[batch[0],batch[1],oracle[8]],[batch[0]],batch,batch].entries()) {
+  const source=Buffer.concat(records.map(r=>Buffer.from(r[2],'base64')))
+  stagedPass.begin(cameraX,cameraY,cameraZ,pitch,yaw)
+  const view=stagedPass.stage(source)
+  source.fill(0)
+  uploads.length=0
+  stagedPass.consume(view)
+  stagedPass.draw(0,0,0,0)
+  const expected=[1,0].map(i=>Int32Array.from(records.flatMap(r=>r[i]))).filter(a=>a.length)
+  assert.deepEqual(uploads,index===1 || index===5 ? [] : expected)
+}
+assert.equal(stagedPass.reuses,2)
+console.log('Staged model replay and same-size animation changes passed')
 
 // A second actor and later frames may refer to a stored pose without
 // retransmitting the model. Camera motion invalidates its sorted buffer.
@@ -195,3 +227,56 @@ assert.deepEqual(uploads,[Int32Array.from([...oracle[1][0],...oracle[1][1]])])
 assert.ok(draws.length && alphas.length)
 warm.dispose()
 console.log('Hidden pose warmup and live camera replay passed')
+
+// Zoom changes can make a previously invisible resident model visible.
+// Reuse the same matrix object to match the renderer's frame loop.
+const clip=new Float32Array(16)
+clip[0]=1
+clip[15]=100
+const visibility=new DynamicPass(gl,{}, {add:(...args)=>alphas.push(args)})
+const drawVisible=data=>{
+  draws.length=alphas.length=uploads.length=0
+  visibility.begin(cameraX,cameraY,cameraZ,pitch,yaw,clip)
+  visibility.consume(data)
+  visibility.draw(0,0,0,0)
+}
+const original=Buffer.from(oracle[1][2],'base64')
+original.writeInt32LE(original.readInt32LE(12)|(1<<8),12)
+drawVisible(original)
+assert.equal(visibility.culled,1)
+assert.equal(draws.length+alphas.length,0)
+clip[0]=0.01
+drawVisible(instance)
+assert.deepEqual(uploads,[Int32Array.from([...oracle[1][0],...oracle[1][1]])])
+assert.ok(draws.length && alphas.length)
+// Vertices straddling opposite edges must survive even when none
+// intersects the viewport. Test all four rejection planes too.
+clip[0]=1000
+clip[12]=-1000*poses[1].pose.x
+drawVisible(packet)
+assert.deepEqual(uploads,[1,0].map(i=>Int32Array.from(batch.flatMap(r=>r[i]))))
+for(const axis of [12,13]) for(const sign of [-1,1]) {
+  clip.fill(0)
+  clip[15]=100
+  clip[axis]=sign*102
+  drawVisible(packet)
+  assert.equal(draws.length+alphas.length,0)
+}
+// Check the same zoom transition on an eligible sorted mesh, including
+// replay from a registered packet whose original staging is gone.
+const fast=Buffer.from(oracle[24][2],'base64')
+fast.writeInt32LE(fast.readInt32LE(12)|(2<<8),12)
+clip.fill(0)
+clip[0]=1
+clip[15]=100
+drawVisible(fast)
+assert.equal(draws.length+alphas.length,0)
+fast.copy(instance,4,16,48)
+instance.writeInt32LE(-2)
+fast.fill(0)
+clip[0]=0.01
+drawVisible(instance)
+assert.deepEqual(uploads,[Int32Array.from([...oracle[24][0],...oracle[24][1]])])
+assert.equal(visibility.accelerated,kernel ? 2 : 0)
+visibility.dispose()
+console.log('Offscreen model rejection, viewport crossing, and zoom invalidation passed')

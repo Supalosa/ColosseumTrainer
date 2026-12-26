@@ -1,4 +1,4 @@
-import { thrustDamage, thrustMultiplier } from "../experiments/local-world/desktop/thrust";
+import { thrustDamage, thrustMultiplier } from "../experiments/local-world/simulation/thrust";
 
 test.each([[1, 0], [-1, 0], [0, 1], [0, -1]])(
   "Obligator counts occupied tiles along (%i, %i)",

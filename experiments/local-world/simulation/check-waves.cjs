@@ -1,4 +1,11 @@
 const assert = require('node:assert/strict')
+for (const [value,expected] of [['1',1],['12',12],['-1',10],['13',10],['1.5',10],['bad',10]]) {
+  const recovery = require('./worker-harness.cjs')('?desktop&waves&setupWave='+value)
+  assert.equal(recovery.initial.wave,expected)
+  assert.equal(recovery.initial.phase,0)
+  assert.equal(recovery.step().wave,expected)
+  assert.equal(recovery.step().mobs.length,0)
+}
 const {spawn,initial,send,step,math} = require('./worker-harness.cjs')('?desktop&waves')
 const inventory = (frame,slot) => frame.player.readUInt16LE(28+slot*3)-1
 const equipment = (frame,slot) => frame.player.readUInt16LE(frame.player.length-48+slot*3)-1

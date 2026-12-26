@@ -63,7 +63,11 @@ function prepareWave(number:number, south=false, aggressive=true) {
   reset = true
 }
 if (desktop && params.has('waves')) {
-  prepareWave(resume?.wave ?? 10)
+  // A restarted browser client needs a fresh login and matching first frame.
+  // Never replay a partial combat tick against a new player or NPC table.
+  const requested = Number(params.get('setupWave'))
+  const initialWave = Number.isInteger(requested) && requested >= 1 && requested <= 12 ? requested : 10
+  prepareWave(resume?.wave ?? initialWave)
   reset = !!resume
   if (resume) for (const [skill,xp] of resume.xp) experience.set(skill,xp)
 } else if (desktop) {

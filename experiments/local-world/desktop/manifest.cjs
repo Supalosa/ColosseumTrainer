@@ -2,8 +2,7 @@
 const fs = require('node:fs')
 const {createHash} = require('node:crypto')
 const digest = data => createHash('sha256').update(data).digest('hex')
-const jars = ['jars.txt','desktop/jars.txt'].flatMap(file =>
-  fs.readFileSync(file,'utf8').trim().split('\n'))
+const jars = fs.readFileSync('desktop/jars.txt','utf8').trim().split('\n')
 const files = {}
 for (const path of [...jars, 'desktop/cache.idx'])
   files[path] = digest(fs.readFileSync(path))
@@ -20,6 +19,7 @@ for (let offset=0; offset<size; offset+=pageSize) {
   pages.push(digest(buf.subarray(0,length)))
 }
 fs.closeSync(pack)
+const preload = require('./preload.cjs')(fs.readFileSync('desktop/cache.idx'),size,pageSize,require('./preload.json'))
 const seed = digest(fs.readFileSync('desktop/cache.seed'))
-fs.writeFileSync('desktop/assets.tmp', JSON.stringify({files,pageSize,size,pages,seed}))
+fs.writeFileSync('desktop/assets.tmp', JSON.stringify({files,pageSize,size,pages,seed,preload}))
 fs.renameSync('desktop/assets.tmp','desktop/assets.json')

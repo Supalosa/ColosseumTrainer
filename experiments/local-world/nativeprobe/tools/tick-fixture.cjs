@@ -2,11 +2,11 @@
 const vm = require('node:vm')
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
-let tick
+let tick, now=0
 const sandbox = vm.createContext({
   navigator: {userAgent:'offline'},
-  performance: {now:()=>0},
-  setInterval(callback,ms) {assert.equal(ms,600); tick=callback},
+  performance: {now:()=>now},
+  setTimeout(callback,ms) {assert.equal(ms,600); tick=()=>{now+=ms; callback()}},
   importScripts(file) {
     assert.equal(file,'arena.js')
     vm.runInContext(fs.readFileSync('out/arena.js','utf8'),sandbox)

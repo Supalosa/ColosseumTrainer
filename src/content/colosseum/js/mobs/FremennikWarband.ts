@@ -23,9 +23,10 @@ export enum FremennikWarbandAnimations {
   Attack = 2,
   Defend = 3,
   Death = 4,
+  Spawn = 5,
 }
 
-const FREM_ATTACK_SPEED = 6; // what to modulo global tick by
+const FREM_ATTACK_SPEED = 6;
 
 class FixedMaxMeleeWeapon extends MeleeWeapon {
   constructor(private readonly fixedMaxHit: number) {
@@ -39,7 +40,10 @@ class FixedMaxMeleeWeapon extends MeleeWeapon {
 
 class FixedMaxRangedWeapon extends RangedWeapon {
   constructor(private readonly fixedMaxHit: number) {
-    super({ visuals: { spotAnim: { id: COLOSSEUM_ASSETS.spotAnims.fremennikArcherProjectile.id } } });
+    super({ setDelay: 2, visuals: {
+      spotAnim: { id: COLOSSEUM_ASSETS.spotAnims.fremennikArcherProjectile.id },
+      startCycleOffset: 10, endCycleOffset: 30,
+    } });
   }
 
   override _maxHit() {
@@ -49,7 +53,10 @@ class FixedMaxRangedWeapon extends RangedWeapon {
 
 class FixedMaxMagicWeapon extends MagicWeapon {
   constructor(private readonly fixedMaxHit: number) {
-    super({ visuals: { spotAnim: { id: COLOSSEUM_ASSETS.spotAnims.fremennikSeerProjectile.id } } });
+    super({ setDelay: 2, visuals: {
+      spotAnim: { id: COLOSSEUM_ASSETS.spotAnims.fremennikSeerProjectile.id },
+      startCycleOffset: 10, endCycleOffset: 30,
+    } });
   }
 
   override _maxHit() {
@@ -65,7 +72,7 @@ export type FremennikWarbandOptions = UnitOptions & {
 };
 
 /** Shared two-tile smart pathing and fixed-cycle combat for the warband. */
-abstract class FremennikWarbander extends Mob {
+export abstract class FremennikWarbander extends Mob {
   private movedThisTick = false;
   private readonly positionPriority: readonly FremennikPosition[];
 
@@ -122,7 +129,7 @@ abstract class FremennikWarbander extends Mob {
   }
 
   override get attackSpeed() {
-    return 6;
+    return FREM_ATTACK_SPEED;
   }
 
   override movementStep() {
@@ -131,9 +138,16 @@ abstract class FremennikWarbander extends Mob {
     this.movedThisTick = previous.x !== this.location.x || previous.y !== this.location.y;
   }
 
+  get facingTarget() {
+    return this.movedThisTick ? null : this.aggro;
+  }
+
   override canAttack() {
     const coloRegion = this.region as WavesRegion;
-    return !this.movedThisTick && super.canAttack() && (coloRegion.getWaveTick() % FREM_ATTACK_SPEED === this.fremAttackTickOffset);
+    // The wave clock counts completed ticks. NPCs attack before postTick
+    // increments it, so the first turn after the spawn packet is tick 1.
+    const tick = coloRegion.getWaveTick() + 1;
+    return !this.movedThisTick && super.canAttack() && tick % this.attackSpeed === this.fremAttackTickOffset;
   }
 
   override canMove() {
@@ -202,6 +216,10 @@ abstract class FremennikWarbander extends Mob {
 export class FremennikWarbandArcher extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandArcher.id;
 
+  override get xpBonusMultiplier() {
+    return 1.125;
+  }
+
   override mobName() {
     return "Fremennik warband archer";
   }
@@ -251,6 +269,10 @@ export class FremennikWarbandArcher extends FremennikWarbander {
 export class FremennikWarbandSeer extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandSeer.id;
 
+  override get xpBonusMultiplier() {
+    return 1.125;
+  }
+
   override mobName() {
     return "Fremennik warband seer";
   }
@@ -299,6 +321,10 @@ export class FremennikWarbandSeer extends FremennikWarbander {
 
 export class FremennikWarbandBerserker extends FremennikWarbander {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.fremennikWarbandBerserker.id;
+
+  override get xpBonusMultiplier() {
+    return 1.1;
+  }
 
   override mobName() {
     return "Fremennik warband berserker";

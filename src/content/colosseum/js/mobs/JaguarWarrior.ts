@@ -8,16 +8,22 @@ import {
 
 import { COLOSSEUM_ASSETS } from "../../../../assets";
 
-/** Semantic pose indices for NPC 12810 plus its human attack/death sequences. */
+/** Semantic pose indices for NPC 12810 using its own claw and death sequences. */
 export enum JaguarWarriorAnimations {
   Idle = 0,
   Walk = 1,
   Attack = 2,
   Death = 3,
+  Defend = 4,
+  Spawn = 5,
 }
 
 export class JaguarWarrior extends Mob {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.jaguarWarrior.id;
+
+  override get xpBonusMultiplier() {
+    return 1.05;
+  }
 
   override mobName() {
     return "Jaguar warrior";

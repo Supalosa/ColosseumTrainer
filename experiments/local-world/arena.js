@@ -22,8 +22,13 @@ self.walkable = (x, z) => {
   const bounds = arenaRows[row - 10]
   if (!bounds || col < bounds[0] || col > bounds[1]) return false
 
+  return !self.pillar(x,z)
+}
+
+self.pillar = (x,z) => {
+  const col = x + 24, row = z + 24
   // Four solid 3×3 pillars, centered at (19 or 34, 18 or 33).
   const pillarColumn = Math.abs(col - 19) <= 1 || Math.abs(col - 34) <= 1
   const pillarRow = Math.abs(row - 18) <= 1 || Math.abs(row - 33) <= 1
-  return !(pillarColumn && pillarRow)
+  return pillarColumn && pillarRow
 }

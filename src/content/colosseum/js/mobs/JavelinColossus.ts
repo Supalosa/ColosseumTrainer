@@ -1,10 +1,11 @@
 import {
   CacheRenderModel,
   CacheRenderReferences,
-  cacheSound,
+  DelayedAction,
+  Projectile,
+  Random,
   Mob,
   RangedWeapon,
-  Sound,
   UnitBonuses,
 } from "osrs-sdk";
 import type { Model } from "osrs-sdk";
@@ -46,7 +47,7 @@ export class JavelinColossus extends Mob {
           spotAnim: {
             id: COLOSSEUM_ASSETS.spotAnims.javelinColossusProjectile.id
           },
-          startCycleOffset: 60,
+          startCycleOffset: 58,
           endCycleOffset: 90,
         }
       }),
@@ -98,8 +99,40 @@ export class JavelinColossus extends Mob {
     return JavelinColossusAnimations.Walk;
   }
 
+  private attacks = 0;
+
+  override attack() {
+    const target = this.aggro;
+    if (!target || target.isDying()) return false;
+    if (++this.attacks % 5 !== 0) return super.attack();
+
+    // The warning follows the launch by three ticks. Lock the tile then,
+    // even if the player moves or the thrower dies before the explosion.
+    const gfx = COLOSSEUM_ASSETS.spotAnims;
+    let tile: { x: number; y: number; z: number };
+    const graphic = (id: number, delay: number) => {
+      this.region.addProjectile(new Projectile(null, 0, this, tile, "typeless", {
+        visuals: { spotAnim: { id }, startCycleOffset: delay, endCycleOffset: delay + 1 },
+      }));
+    };
+    DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
+      tile = { ...target.location, z: 0 };
+      graphic(gfx.javelinArtilleryTarget.id, 30);
+      graphic(gfx.javelinColossusArtillerySpear.id, 30);
+    }, 3));
+    DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
+      graphic(gfx.javelinColossusArtilleryExplosion.id, 0);
+      if (target.location.x === tile.x && target.location.y === tile.y && !target.isDying()) {
+        target.addProjectile(new Projectile(null, Math.floor(Random.get() * 41), this, target,
+          "typeless", { visuals: { hidden: true } }));
+      }
+    }, 6));
+    return true;
+  }
+
   override get attackAnimationId() {
-    return JavelinColossusAnimations.RangeAttack;
+    return this.attacks && this.attacks % 5 === 0
+      ? JavelinColossusAnimations.ArtilleryAttack : JavelinColossusAnimations.RangeAttack;
   }
 
   override get deathAnimationId() {

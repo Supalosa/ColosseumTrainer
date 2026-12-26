@@ -22,7 +22,7 @@ export function enableMiddleDrag(screen) {
       const canvas = event.target
       if (!(canvas instanceof HTMLCanvasElement) || !screen.contains(canvas)) return
       // The Swing window, plugin sidebar and menus use separate surfaces.
-      const gameSurface = canvas.parentElement.querySelector(':scope > #fortis-webgl, :scope > canvas.cjSwapped + canvas')
+      const gameSurface = canvas.parentElement.querySelector(':scope > canvas.cjSwapped + canvas')
       if (!gameSurface && (canvas.clientWidth !== 765 || canvas.clientHeight !== 503)) return
       drag = {canvas, pointerId:event.pointerId}
       canvas.setPointerCapture(event.pointerId)

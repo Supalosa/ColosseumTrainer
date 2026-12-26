@@ -13,7 +13,7 @@ import { colosseumLoadout, configureColosseumPlayer } from "./ColosseumLoadout";
 import { ColosseumScene } from "./ColosseumScene";
 import { Attacks, SolHeredit as SolHeredit } from "./mobs/SolHeredit";
 
-import { WallMan } from "./entities/WallMan";
+import { spawnSol } from "./SolArena";
 import { colosseumSettings } from "./ColosseumSettings";
 import { SolarFlareOrb } from "./entities/SolarFlareOrb";
 import { SolarFlareTile } from "./entities/SolarFlareTile";
@@ -132,43 +132,7 @@ export class ColosseumRegion extends Region {
     }
 
     player.freeze(this.world.getReadyTimer + 1);
-    // TODO: reset the camera too
-
-    // NE 34,18
-    // NW 19,18
-    // SE 34,33
-    // SW 19,33
-    const wallModelAt = (x: number, y: number) => {
-      // Corner pillars overlap the perimeter at x 19..20 / 33..34 and
-      // y 18..19 / 32..33. Keep every blocker in those footprints invisible:
-      // the cache scene already supplies the pillar geometry, including the
-      // outer corner tiles reached by both perimeter loops.
-      const inCornerPillar = (x <= 20 || x >= 33) && (y <= 19 || y >= 32);
-      return inCornerPillar ? null : (x + y) % 2 === 0 ? 50963 : 50964;
-    };
-
-    if (!sceneDebug) {
-      for (let xx = 19; xx <= 34; ++xx) {
-        const wallModel = wallModelAt(xx, 18);
-        this.addEntity(new WallMan(this, { x: xx, y: 18 }, wallModel));
-        this.addEntity(new WallMan(this, { x: xx, y: 33 }, wallModelAt(xx, 33)));
-      }
-
-      for (let yy = 18; yy <= 33; ++yy) {
-        this.addEntity(new WallMan(this, { x: 19, y: yy }, wallModelAt(19, yy)));
-        this.addEntity(new WallMan(this, { x: 34, y: yy }, wallModelAt(34, yy)));
-      }
-      // Additional blockers sit just inside the corner pillars and remain
-      // invisible; only the open perimeter needs cache-rendered models.
-      this.addEntity(new WallMan(this, { x: 33, y: 19 }, null));
-      this.addEntity(new WallMan(this, { x: 20, y: 19 }, null));
-      this.addEntity(new WallMan(this, { x: 33, y: 32 }, null));
-      this.addEntity(new WallMan(this, { x: 20, y: 32 }, null));
-    }
-
-    const sol = new SolHeredit(this, { x: 25, y: 24 }, { aggro: player });
-    this.addMob(sol);
-    this.setBoss(sol);
+    spawnSol(this, player, !sceneDebug);
 
     // Add 3d scene
     if (Settings.use3dView) {

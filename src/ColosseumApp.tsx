@@ -185,6 +185,7 @@ function WaveStartModal({ region }: { region: WavesRegion }) {
     9: "Javelin, 2x Manticore",
     10: "2x Javelin, 2x Manticore",
     11: "Javelin, 2x Manticore, Shockwave",
+    12: "Sol Heredit",
   };
 
   return (
@@ -192,7 +193,7 @@ function WaveStartModal({ region }: { region: WavesRegion }) {
       <RuneScapePanel style={{ width: 280 }}>
         <h2 style={{ marginTop: 0, textAlign: "center" }}>Secret double south trainer</h2>
         <p style={{ marginTop: 0, textAlign: "center" }}>
-          Javelin toss and minotaur heal is not implemented yet.
+          Choose a wave to practise.
         </p>
         {imported ?
           <>
@@ -225,6 +226,7 @@ function WaveStartModal({ region }: { region: WavesRegion }) {
             <label>
               <input
                 type="checkbox"
+                disabled={selectedWave === 12}
                 checked={settings.forceDoubleSouth}
                 onChange={(event) => colosseumSettings.set({ forceDoubleSouth: event.currentTarget.checked })}
               />

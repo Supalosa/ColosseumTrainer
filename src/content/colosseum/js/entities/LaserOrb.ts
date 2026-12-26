@@ -11,7 +11,6 @@ import {
   Projectile,
   Pathing,
   Location,
-  Trainer,
   GraphicsObject,
   DelayedAction,
 } from "osrs-sdk";
@@ -205,7 +204,7 @@ export class LaserOrb extends Entity {
   }
 
   tick() {
-    const player = Trainer.player;
+    const player = this.region.players[0];
     if (this.firingFreeze <= 0 && this.moveTick <= 0) {
       this.lastLocation = {
         x: this.location.x,
@@ -234,7 +233,8 @@ export class LaserOrb extends Entity {
   }
 
   isInLineWithPlayer() {
-    const player = Trainer.player;
+    const player = this.region.players[0];
+    if (!player) return false;
     if ((this.edge === Edge.NORTH || this.edge === Edge.SOUTH) && player.location.x === this.location.x) {
       return true;
     }

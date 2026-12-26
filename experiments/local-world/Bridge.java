@@ -3,9 +3,7 @@ package lab;
 import java.lang.reflect.Field;
 import javax.swing.*;
 import net.runelite.api.Client;
-import net.runelite.api.Player;
 import net.runelite.api.Skill;
-import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.events.GameTick;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.plugins.Plugin;
@@ -20,9 +18,7 @@ public final class Bridge {
 
     private final EventBus bus = new EventBus();
     private final Client client;
-    private final Field east, north;
-    private int observed, health;
-    private LocalPoint position;
+    private int health;
     private Sidebar sidebar;
     private final Tiles tiles = new Tiles();
     private final Health bar = new Health();
@@ -41,12 +37,8 @@ public final class Bridge {
     public Bridge() throws Exception {
         client = (Client) Class.forName("client").getConstructor().newInstance();
         field("fz", "cw").set(null, client);
-        east = field("ci", "bd");
-        north = field("ci", "bw");
         bus.register(GameTick.class, event -> {
-            observed = client.getTickCount();
             health = client.getBoostedSkillLevel(Skill.HITPOINTS);
-            position = client.getLocalPlayer().getLocalLocation();
         }, 0);
     }
 
@@ -67,11 +59,9 @@ public final class Bridge {
             host.install(sidebar, coords, false);
             host.install(sidebar, shadow, true);
             host.install(sidebar, follow, true);
-            if (frame != null) {
-                host.installFps(sidebar);
-                gpu = new GpuSession(client,host,host.draws,frame);
-                gpu.install(sidebar);
-            }
+            host.installFps(sidebar);
+            gpu = new GpuSession(client,host,host.draws,frame);
+            gpu.install(sidebar);
             return null;
         });
         if (SwingUtilities.isEventDispatchThread()) setup.run();
@@ -104,37 +94,4 @@ public final class Bridge {
     public void draw(java.awt.Graphics2D g, java.awt.Image frame) { host.draw(g,frame,client.isGpu()); }
     public void pumpGpu() throws Exception { gpu.pump(); }
     public String pluginStatus() { return host.status(); }
-
-    public void open(int height) throws Exception {
-        var ctor = Class.forName("bd").getDeclaredConstructor(int.class);
-        ctor.setAccessible(true);
-        field("cd", "rz").set(null, ctor.newInstance(0));
-        pluginPanel(null);
-        JFrame window = new JFrame("RuneLite");
-        window.setUndecorated(true);
-        window.add(sidebar);
-        window.setSize(240, height);
-        window.setVisible(true);
-        window.toFront();
-        window.requestFocus();
-    }
-
-    public String apply(int tick, int hp, int x, int z) throws Exception {
-        return apply(tick, hp, x, z, 0);
-    }
-
-    public String apply(int tick, int hp, int x, int z, int offset) throws Exception {
-        client.setTickCount(tick);
-        client.getBoostedSkillLevels()[Skill.HITPOINTS.ordinal()] = hp;
-        Player player = client.getLocalPlayer();
-        // Client coordinates use 128 units per tile and a north-positive Y axis.
-        // The multipliers match the coordinate stores in this build's Actor.
-        east.setInt(player, ((30 + offset + x) * 128 + 64) * 95989483);
-        north.setInt(player, ((36 + offset - z) * 128 + 64) * -690795953);
-        bus.post(new GameTick());
-        host.tick();
-        SwingUtilities.invokeLater(() -> sidebar.updateStats(tick, hp));
-        return observed + "," + health + "," + (position.getSceneX() - 30 - offset) + "," +
-            (36 + offset - position.getSceneY()) + "," + showCoordinates() + "," + showTiles() + "," + showHealth() + "," + showShadow() + "," + followPlayer();
-    }
 }

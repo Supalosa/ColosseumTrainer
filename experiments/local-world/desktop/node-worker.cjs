@@ -5,11 +5,11 @@ const path = require('node:path')
 const vm = require('node:vm')
 const read = file => fs.readFileSync(path.join(__dirname,'../out',file),'utf8')
 
-module.exports = function nodeWorker(search, {postMessage, setInterval, performance}) {
+module.exports = function nodeWorker(search, {postMessage, setTimeout, performance, nativeSession}) {
   const worker = vm.createContext({
     URL, URLSearchParams, TextEncoder, location:new URL('http://127.0.0.1/server.js'+search),
     navigator:{userAgent:'offline'}, Math:Object.create(Math),
-    performance, postMessage, setInterval,
+    performance, postMessage, setTimeout, nativeSession,
     importScripts(file) {
       if (file !== 'arena.js') throw Error('Unexpected worker dependency '+file)
       vm.runInContext(read(file),worker)

@@ -14,6 +14,19 @@ export enum SerpentShamanAnimations {
   Walk = 1,
   Attack = 2,
   Death = 3,
+  Spawn = 5,
+}
+
+// The Shaman has a minimum flight time even at point-blank range.
+export function serpentEndCycle(distance: number) {
+  return Math.max(80, 67 + 4 * distance);
+}
+
+class SerpentWeapon extends MagicWeapon {
+  override calculateHitDelay(distance: number) {
+    // The player queue consumes the first tick immediately after launch.
+    return 1 + (distance >= 9 ? 4 : 3);
+  }
 }
 
 export class SerpentShaman extends Mob {
@@ -29,12 +42,12 @@ export class SerpentShaman extends Mob {
 
   override setStats() {
     this.weapons = {
-      magic: new MagicWeapon({
+      magic: new SerpentWeapon({
         visuals: {
           spotAnim: {
             id: COLOSSEUM_ASSETS.spotAnims.serpentShamanProjectile.id
           },
-          startCycleOffset: 20,
+          startCycleOffset: 67,
         },
       }),
     };

@@ -1,4 +1,4 @@
-// Local envelope. Each tick carries four revision-241 packet bodies in order.
+// Local envelope. WorldSession translates stat, varp and item records for revision 243.
 // The desktop worker appends appearance, movement and other state as needed.
 export function login(x:number,y:number) {
   const body = new Uint8Array(4608)

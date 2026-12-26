@@ -3,20 +3,20 @@ import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Converts a trainer snapshot into revision 241's wide-view NPC_INFO updates. */
+/** Converts a trainer snapshot into revision 243's wide-view NPC_INFO updates. */
 final class NpcPackets {
     static final int RECORD_SIZE = 30;
     private static final int MANTICORE = 12818;
     // Match the three observed projectile launch heights.
     private static final int ORB_HEIGHT = 300, ORB_STEP = 100;
     private static final int NONE = 65535;
-    private static final int ANIMATION = 8, FACE_ACTOR = 32, HITS = 1 << 16, HEALTH = 1 << 25;
+    private static final int ANIMATION = 2, FACE_ACTOR = 8, HITS = 1 << 16, HEALTH = 1 << 24;
     private Map<Integer, Npc> visible = new LinkedHashMap<>();
 
     private static final class Npc {
         final int index, type, x, y, animation, hp, maxHp;
         final int[] hits = new int[4];
-        int hitCount;
+        int hitCount, heal;
 
         final boolean facing;
         final int[] orbs = new int[3];
@@ -86,7 +86,7 @@ final class NpcPackets {
         if (!added.isEmpty()) {
             // The wide form uses signed 8-bit offsets from a server-supplied
             // scene origin. The entire 104x104 scene fits from (0,0).
-            session.deliver(jc.ae, new byte[]{0, 0});
+            session.deliver(jo.cx, new byte[]{0, 0});
             var view = game.getTopLevelWorldView();
             var player = game.getLocalPlayer().getWorldLocation();
             for (Npc npc : added.values()) {
@@ -95,36 +95,42 @@ final class NpcPackets {
                     throw new IllegalArgumentException("NPC outside local scene: " + npc.x + "," + npc.y);
                 next.put(npc.index, npc);
                 bits.put(16, npc.index);
-                bits.put(8, y);
+                bits.put(2, 2); // 17-bit NPC definition
+                bits.put(17, npc.type);
                 bits.put(1, 1); // reset movement queue
+                bits.put(1, writeBlock(blocks, npc, null) ? 1 : 0);
                 int size = game.getNpcDefinition(npc.type).getSize();
                 // Compare doubled tile centres so even-sized NPCs face correctly.
                 int dx = 2*(player.getX()-npc.x) - size + 1;
                 int dy = 2*(player.getY()-npc.y) - size + 1;
                 bits.put(3, direction(Integer.signum(dx), Integer.signum(dy)));
-                bits.put(1, 0); // no extra spawn data
-                bits.put(1, writeBlock(blocks, npc, null) ? 1 : 0);
-                bits.put(2, 2); // 17-bit NPC definition
-                bits.put(17, npc.type);
                 bits.put(8, x);
+                bits.put(1, 0); // no extra spawn data
+                bits.put(8, y);
             }
         }
         if (blocks.size() > 0) bits.put(16, NONE);
-        session.deliver(jc.fk, bits.finish(blocks));
-        // Native NPC_SPOTANIM channels display a Manticore's charge order.
-        // This client renders each spot animation separately from the NPC.
+        session.deliver(jo.fe, bits.finish(blocks));
+        // Apply the cast and charge effects after NPC_INFO has created the actors.
         for (Npc npc : next.values()) {
-            if (npc.type != MANTICORE) continue;
             var actor = game.getTopLevelWorldView().npcs().byIndex(npc.index);
+            if (actor == null) continue;
+            // NPC_INFO cast graphics. Delays and heights are client cycles and model units.
+            if (npc.type == 12821 && (npc.animation == 10886 || npc.animation == 10887))
+                actor.createSpotAnim(0,npc.animation == 10886 ? 2667 : 2668,0,0);
+            if (npc.animation == 10859) actor.createSpotAnim(0,1458,92,0);
+            if (npc.animation == 10893) actor.createSpotAnim(0,2676,0,60);
+            if (npc.heal > 0) actor.createSpotAnim(4,444,128,0);
+            if (npc.type != MANTICORE) continue;
             for (int slot=0; slot<npc.orbs.length; slot++) {
                 int id = npc.orbs[slot];
                 var current = actor.getSpotAnims().get(slot);
                 if ((current == null ? NONE : current.getId()) == id) continue;
                 int height = ORB_HEIGHT + ORB_STEP*slot;
-                var graphic = ByteBuffer.allocate(9).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                graphic.putShort((short)(npc.index ^ 128)).putShort((short)id)
-                    .put((byte)(128-slot)).putInt(height << 16);
-                session.deliver(jc.ey,graphic.array());
+                var graphic = ByteBuffer.allocate(9);
+                graphic.putShort(Short.reverseBytes((short)(npc.index ^ 128))).putInt(height << 16)
+                    .putShort((short)id).put((byte)(128-slot));
+                session.deliver(jo.et,graphic.array());
             }
         }
         visible = next;
@@ -154,49 +160,56 @@ final class NpcPackets {
     }
 
     private static boolean writeBlock(ByteArrayOutputStream out, Npc npc, Npc previous) {
+        if (previous != null && npc.hp == npc.maxHp) {
+            // The Minotaur can restore damage taken on this very tick.
+            npc.heal = npc.hp - previous.hp;
+            for (int i=0; i<npc.hitCount; i++) npc.heal += npc.hits[i];
+        }
         int mask = npc.facing != (previous != null && previous.facing) ? FACE_ACTOR : 0;
         if (npc.animation != NONE) mask |= ANIMATION;
-        if (npc.hitCount > 0) mask |= HITS;
+        if (npc.hitCount > 0 || npc.heal > 0) mask |= HITS;
         if (npc.maxHp > 0 && (npc.hitCount > 0 || npc.hp != (previous == null ? npc.maxHp : previous.hp)))
             mask |= HEALTH;
         if (mask == 0) return false;
-        // Bits 4, 13 and 18 each signal one more mask byte.
-        if (mask >= 1 << 24) mask |= 1 << 18;
+        // Bits 2, 13 and 21 each signal one more mask byte.
+        if (mask >= 1 << 24) mask |= 1 << 21;
         if (mask >= 1 << 16) mask |= 1 << 13;
-        if (mask >= 1 << 8) mask |= 1 << 4;
+        if (mask >= 1 << 8) mask |= 1 << 2;
         for (int m = mask; m != 0; m >>>= 8) out.write(m);
+        if ((mask & FACE_ACTOR) != 0 && !npc.facing) {
+            out.write(128+24); // target kind 3 (clear), no actor payload
+        } else if ((mask & FACE_ACTOR) != 0) {
+            out.write(128); // persistent actor target
+            out.write(2); // player
+            out.write(0);
+            out.write(1); // Trainer's local slot
+            out.write(0); // top-level world
+        }
+        if ((mask & ANIMATION) != 0) {
+            out.write(npc.animation ^ 128);
+            out.write(npc.animation >>> 8);
+            out.write(0); // no delay
+        }
+        if ((mask & HITS) != 0) {
+            int count = npc.hitCount + (npc.heal > 0 ? 1 : 0);
+            out.write(count);
+            for (int i=0; i<count; i++) {
+                boolean healing = i == npc.hitCount;
+                int hit = healing ? npc.heal : npc.hits[i];
+                out.write(healing ? 6 : hit == 0 ? 12 : 16);
+                if (hit >= 128) out.write(128 | (hit >>> 8));
+                out.write(hit);
+                out.write(0);
+                out.write(4);
+            }
+        }
         if ((mask & HEALTH) != 0) {
             out.write(1); // one standard health bar
             out.write(0); // definition
             out.write(0); // instant change
             out.write(0); // no delay
             int ratio = Math.min(30, (npc.hp * 30 + npc.maxHp - 1) / npc.maxHp);
-            out.write(128 - ratio);
-        }
-        if ((mask & ANIMATION) != 0) {
-            out.write(npc.animation);
-            out.write(npc.animation >>> 8);
-            out.write(128); // no delay
-        }
-        if ((mask & FACE_ACTOR) != 0 && !npc.facing) {
-            out.write(-24); // negated target kind 3 (clear), no actor payload
-        } else if ((mask & FACE_ACTOR) != 0) {
-            out.write(0); // persistent actor target
-            out.write(2); // player
-            out.write(0);
-            out.write(1); // Trainer's local slot
-            out.write(0); // top-level world
-        }
-        if ((mask & HITS) != 0) {
-            out.write(128 - npc.hitCount);
-            for (int i=0; i<npc.hitCount; i++) {
-                int hit = npc.hits[i];
-                out.write(hit == 0 ? 12 : 16);
-                if (hit >= 128) out.write(128 | (hit >>> 8));
-                out.write(hit);
-                out.write(0);
-                out.write(4);
-            }
+            out.write(ratio);
         }
         return true;
     }

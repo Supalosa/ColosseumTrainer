@@ -2,6 +2,7 @@ import {
   CacheRenderModel,
   CacheRenderReferences,
   MeleeWeapon,
+  LineOfSight,
   Mob,
   UnitBonuses,
 } from "osrs-sdk";
@@ -21,6 +22,10 @@ export enum MinotaurAnimations {
 
 export class Minotaur extends Mob {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.minotaur.id;
+
+  override get xpBonusMultiplier() {
+    return 1.1;
+  }
 
   override mobName() {
     return "Minotaur";
@@ -67,6 +72,27 @@ export class Minotaur extends Mob {
 
   override attackStyleForNewAttack() {
     return "crush";
+  }
+
+  override attackIfPossible() {
+    // A melee attack takes priority and consumes this cooldown.
+    super.attackIfPossible();
+    if (!this.aggro || !this.canAttack() || this.attackDelay > 0) return;
+    const x = this.location.x + 1, y = this.location.y - 1;
+    // The entire one-tile ring around the 3x3 footprint suppresses healing,
+    // even at a diagonal where the ordinary melee attack cannot connect.
+    const player = this.aggro.location;
+    if (Math.max(Math.abs(player.x - x), Math.abs(player.y - y)) <= 2) return;
+    for (const ally of this.region.mobs) {
+      if (ally === this || ally.isDying() || ally.currentStats.hitpoint <= 0 ||
+          ally.currentStats.hitpoint * 4 >= ally.stats.hitpoint * 3) continue;
+      const middle = Math.floor(ally.size / 2);
+      const tx = ally.location.x + middle, ty = ally.location.y - middle;
+      if (!LineOfSight.hasLineOfSight(this.region, x, y, tx, ty, 1, 6)) continue;
+      ally.currentStats.hitpoint = ally.stats.hitpoint;
+      this.didAttack(MinotaurAnimations.Heal);
+      break;
+    }
   }
 
   override get idlePoseId() {

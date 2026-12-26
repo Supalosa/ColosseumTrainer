@@ -1,4 +1,5 @@
 import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
+import {Piety} from '../../../../osrs-sdk/src/content/prayers/Piety'
 import {RapidHeal} from '../../../../osrs-sdk/src/content/prayers/RapidHeal'
 import {Potion} from '../../../../osrs-sdk/src/sdk/gear/Potion'
 import {sounds, sound} from '../headless'
@@ -32,8 +33,16 @@ class DesktopRapidHeal extends RapidHeal {
   constructor(private readonly player:Player) { super() }
 }
 
-export function enableRapidHeal(player:Player) {
+// Zeal replaces Piety and shares its groups and 24-point drain rate.
+class Zeal extends Piety {
+  override get name() { return 'Zeal' }
+  override levelRequirement() { return 84 }
+}
+
+export function configureDesktopPrayers(player:Player) {
   const book = player.prayerController.prayers
+  const piety = book.findIndex(p=>p instanceof Piety)
+  if (piety >= 0 && player.stats.attack >= 75 && player.stats.strength >= 75) book[piety] = new Zeal()
   const slot = book.findIndex(p=>p instanceof RapidHeal)
   if (slot >= 0) book[slot] = new DesktopRapidHeal(player)
 }
@@ -90,6 +99,8 @@ export function effects(player:Player,spot:number) {
   const state = timers(player)
   const words = sounds.splice(0,2*50)
   sounds.length = 0
+  // Upgraded prayers have a separate client varp from the base prayer book.
+  const zeal = Boolean(player.prayerController.isPrayerActiveByName('Zeal'))
   return [...words,words.length/2,state.combat,state.ranged,Math.ceil(state.surge/10),
-    player.currentStats.specialAttack,Number(player.useSpecialAttack) | Number(state.quick)<<1,spot]
+    player.currentStats.specialAttack,Number(player.useSpecialAttack) | Number(state.quick)<<1 | Number(zeal)<<2,spot]
 }

@@ -87,6 +87,15 @@ describe("Sol's queued action check", () => {
     expect(boss.firstSpear).toBe(false);
   });
 
+  test.each([true, false])("a pending spear cancels if the player dies (first spear %s)", (first) => {
+    boss.firstSpear = first;
+    (boss as any).attackSpear();
+    boss.setAggro(null);
+    DelayedAction.tick();
+    DelayedAction.tick();
+    expect(boss.region.entities).toHaveLength(0);
+  });
+
   test("lethal queued damage cannot start a phase or attack", () => {
     boss.addProjectile(new Projectile(null, 1360, player, boss, "stab", { setDelay: 1 }));
     world.tickWorld();

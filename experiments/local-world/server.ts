@@ -1,11 +1,12 @@
-import {advanceTimers,enableRapidHeal} from './desktop/effects'
+import {advanceTimers,configureDesktopPrayers} from './desktop/effects'
 import {sounds} from './headless'
 import {desktopTick,desktopAction,desktopLoadout,itemId} from "./desktop/worker"
 import {createWaveRegion} from "./desktop/waves"
-import {watchAnimations,withNpcs,attack} from "./desktop/combat"
+import {watchAnimations,withNpcs,attack,experience} from "./desktop/combat"
 import {login,update} from "./packets"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
+import {Pathing} from '../../../osrs-sdk/src/sdk/Pathing'
 import {World} from '../../../osrs-sdk/src/sdk/World'
 import {Region} from '../../../osrs-sdk/src/sdk/Region'
 import {Player} from '../../../osrs-sdk/src/sdk/Player'
@@ -13,7 +14,10 @@ import {InvisibleMovementBlocker} from '../../../osrs-sdk/src/content/MovementBl
 import {Shark} from '../../../osrs-sdk/src/content/items/Shark'
 import {ProtectMelee} from '../../../osrs-sdk/src/content/prayers/ProtectMelee'
 
+type Snapshot = {x:number,y:number,wave:number,xp:[string,number][]}
 declare const self: DedicatedWorkerGlobalScope & {
+  nativeSession?: {resume?:Snapshot, snapshot?:()=>Snapshot}
+  pillar(x:number,z:number):boolean
   walkable(x:number,z:number):boolean
   spawn:[number,number]
 }
@@ -43,6 +47,7 @@ let {player} = region.initialiseRegion()
 const desktop = self.location?.search === '?desktop' || self.location?.search === '?desktop&waves'
 
 let waves:ReturnType<typeof createWaveRegion> | undefined
+const resume = self.nativeSession?.resume
 let reset = false
 function prepareWave(number:number, south=false, aggressive=true) {
   sounds.length = 0
@@ -50,25 +55,59 @@ function prepareWave(number:number, south=false, aggressive=true) {
   waves.world = world
   world.regions[0] = waves
   player = waves.initialiseRegion().player
-  enableRapidHeal(player)
+  configureDesktopPrayers(player)
   watchAnimations(player)
   reset = true
 }
 if (self.location?.search === '?desktop&waves') {
-  prepareWave(10)
-  reset = false
+  prepareWave(resume?.wave ?? 10)
+  reset = !!resume
+  if (resume) for (const [skill,xp] of resume.xp) experience.set(skill,xp)
 } else if (desktop) {
-  enableRapidHeal(player)
+  configureDesktopPrayers(player)
   desktopLoadout(player)
 }
+// Keep deadlines on a monotonic clock. Pay back ordinary timer jitter, but
+// rebase after a suspended tab so a stall never triggers a burst of ticks.
+function startClock() {
+  const period = Settings.tickMs
+  let due = performance.now()+period
+  function wake() {
+    const now = performance.now()
+    if (now >= due) {
+      tick()
+      due += period
+      const finished = performance.now()
+      if (due-finished < period*0.75) due = finished+period
+    }
+    setTimeout(wake,Math.max(1,Math.ceil(due-performance.now())))
+  }
+  setTimeout(wake,period)
+}
+
+function walk(x:number,z:number) {
+  if (self.walkable(x,z)) return player.moveTo(x+24,z+24)
+  if (!Number.isInteger(x) || !Number.isInteger(z) || !self.pillar(x,z)) return
+  // Resolve blocked clicks by distance to the requested tile, then shortest
+  // route. A 3x3 pillar always has a free edge within two tiles.
+  for (const radius of [1,2]) {
+    const candidates = [[radius,0],[-radius,0],[0,radius],[0,-radius]]
+      .filter(([dx,dz]) => self.walkable(x+dx,z+dz))
+      .map(([dx,dz]) => ({x:x+dx+24,y:z+dz+24}))
+    if (!candidates.length) continue
+    const {destination} = Pathing.constructPaths(player.region,player.location,candidates)
+    if (destination) return player.moveTo(destination.x,destination.y)
+  }
+}
+
 let started = false
 self.onmessage = ({data})=>{
-  if(data==='start' && !started){
+  if(data==='start'){
+    if (!started) startClock()
     started = true
-    setInterval(tick,Settings.tickMs)
     return
   }
-  if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 11) {
+  if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 12) {
     const south = data.south === true, aggressive = data.aggressive !== false
     // Preserve switches, potions and prayers set up in the waiting room.
     if (data.setup || waves?.phase !== 'waiting') prepareWave(data.wave,south,aggressive)
@@ -78,23 +117,28 @@ self.onmessage = ({data})=>{
   if (waves && (waves.phase === 'dead' || waves.phase === 'cleared' || player.isDying())) return
   if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
   else if(data.target){
-    const [x,z]=data.target
-    if(self.walkable(x,z)) player.moveTo(x+24,z+24)
+    walk(data.target[0],data.target[1])
   } else if(data==='hit') player.currentStats.hitpoint = Math.max(1,player.currentStats.hitpoint-12)
   else if(desktop) desktopAction(player,data)
   else if(data==='heal') player.inventory.find(Boolean)?.inventoryLeftClick(player)
   else if(data==='pray') player.prayerController.prayers.find(p=>p instanceof ProtectMelee).toggle(player)
 }
 
-let previous = {...player.location}
+// Teleports are relative to the last tile sent, even across worker swaps.
+let previous = resume ? {x:resume.x,y:resume.y} : {...player.location}
+if (self.nativeSession) self.nativeSession.snapshot = () => ({
+  x:previous.x,y:previous.y,wave:waves!.getSelectedWave(),xp:[...experience]
+})
 const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
-send(login(previous.x,previous.y))
+if (!resume) send(login(previous.x,previous.y))
 function tick() {
   const ate = Boolean(player.eats.currentFood)
   if (!waves || (waves.phase !== 'dead' && waves.phase !== 'cleared')) {
     if (desktop) advanceTimers(player)
     world.tickWorld()
   }
+  if (waves?.getSelectedWave() === 12 && waves.phase === 'active' && waves.getWaveTick() === 0)
+    reset = true // entering the inner arena is a teleport
   const melee = player.prayerController.prayers.find(p=>p instanceof ProtectMelee)
   const body = update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
     player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)

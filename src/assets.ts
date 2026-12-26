@@ -5,22 +5,23 @@ export const COLOSSEUM_ASSETS = {
   npcs: {
     fremennikWarbandArcher: {
       id: 12814,
-      animations: { attack: 10850, defend: 10851, death: 10852 },
+      animations: { attack: 10850, defend: 10851, death: 10852, spawn: 10861 },
     },
     fremennikWarbandSeer: {
       id: 12815,
-      animations: { attack: 10853, defend: 10854, death: 10855 },
+      animations: { attack: 10853, defend: 10854, death: 10855, spawn: 10861 },
     },
     fremennikWarbandBerserker: {
       id: 12816,
-      animations: { attack: 10856, defend: 10857, death: 10858 },
+      animations: { attack: 10856, defend: 10857, death: 10858, spawn: 10861 },
     },
     jaguarWarrior: {
       id: 12810,
       animations: {
-        // Jaguar warriors use the human Dragon Claws attack and player death.
-        attack: 7514,
-        death: 836,
+        attack: 10847,
+        death: 10849,
+        defend: 10848,
+        spawn: 10862,
       },
     },
     manticore: {
@@ -44,6 +45,7 @@ export const COLOSSEUM_ASSETS = {
       animations: {
         attack: 10859,
         death: 10860,
+        spawn: 10861,
       },
     },
     minotaur: {
@@ -86,7 +88,14 @@ export const COLOSSEUM_ASSETS = {
   spotAnims: {
     fremennikArcherProjectile: { id: 9 },
     fremennikSeerProjectile: { id: 130 },
-    shockwaveColossusProjectile: { id: 1341 },
+    fremennikSeerImpact: { id: 131 },
+    shockwaveColossusProjectile: { id: 2520 },
+    shockwaveImpact: { id: 2254 },
+    serpentCast: { id: 1458 },
+    serpentImpact: { id: 1460 },
+    javelinArtilleryLaunch: { id: 2676 },
+    javelinArtilleryTarget: { id: 1446 },
+    minotaurHeal: { id: 444 },
     serpentShamanProjectile: { id: 1459 },
     javelinColossusProjectile: { id: 2673 },
     javelinColossusArtillerySpear: { id: 2674 },
@@ -113,7 +122,11 @@ export const COLOSSEUM_ASSETS = {
   },
   sounds: {
     manticoreTripleThrowProjectile01: { id: 8382 },
-    javelinColossusAttack: { id: 8348 }, // actually this seems to be the landing sound
+    javelinColossusAttack: { id: 8348 },
+    javelinArtillery: { id: 8356 },
+    serpentImpact: { id: 8339 },
+    fremennikSeerCast: { id: 7961 },
+    shockwaveImpact: { id: 5774 },
     manticoreProjectile01: { id: 8406 },
     manticoreProjectile02: { id: 8400 },
     manticoreProjectile03: { id: 8383 },

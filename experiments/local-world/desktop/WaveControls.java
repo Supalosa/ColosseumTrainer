@@ -11,10 +11,12 @@ final class WaveControls {
         "", "Shaman", "Shaman, Javelin", "Shaman, 2x Javelin", "Shaman, Manticore",
         "Shaman, Javelin, Manticore", "Shaman, 2x Javelin, Manticore",
         "Javelin, Manticore, Shockwave", "2x Javelin, Manticore, Shockwave",
-        "Javelin, 2x Manticore", "2x Javelin, 2x Manticore", "Javelin, 2x Manticore, Shockwave"
+        "Javelin, 2x Manticore", "2x Javelin, 2x Manticore", "Javelin, 2x Manticore, Shockwave", "Sol Heredit"
     };
     private final Widget parent, title, label, lineup, south, aggressive, action, reset, timer;
     private final List<Widget> panel = new ArrayList<>(), hud = new ArrayList<>();
+    private final List<Widget> formation = new ArrayList<>();
+    private final Widget hint, bossHealth;
     private int selected, current, lastTick = -1;
     private final boolean resizable;
     private boolean covered;
@@ -45,8 +47,13 @@ final class WaveControls {
         label = text(panel,159,109,194,25,BOLD,0xffcf70);
         button(panel,354,109,30,25,"<gt>",() -> select(1)).setAction(0,"Next wave");
         lineup = text(panel,118,135,276,20,PLAIN,0xffffff);
+        int firstToggle = panel.size();
         south = toggle(161,"Force double south",() -> forceSouth = !forceSouth);
         aggressive = toggle(188,"Aggressive NPCs on wave start",() -> aggro = !aggro);
+        formation.addAll(panel.subList(firstToggle,panel.size()));
+        hint = text(panel,119,160,274,52,PLAIN,0xffcf70)
+            .setText("Dodge the spear and shield.<br>Click the called slot in Worn Equipment.");
+        bossHealth = text(hud,156,301,200,24,BOLD,0xffcf70);
         action = button(panel,182,222,148,30,"Start",() -> actions.wave(selected,forceSouth,aggro,false));
         if (previous == null) update(wave,"waiting",0);
         else {
@@ -57,7 +64,7 @@ final class WaveControls {
     }
 
     private void select(int delta) {
-        selected = 1 + Math.floorMod(selected-1+delta,11);
+        selected = 1 + Math.floorMod(selected-1+delta,LINEUPS.length-1);
         refresh();
     }
 
@@ -70,6 +77,9 @@ final class WaveControls {
         boolean open = current != 0 && !"active".equals(phase) && !"countdown".equals(phase);
         for (Widget widget : panel) widget.setHidden(covered || !open);
         for (Widget widget : hud) widget.setHidden(covered || open);
+        bossHealth.setHidden(covered || open || current!=12 || !"active".equals(phase));
+        for (Widget widget : formation) widget.setHidden(covered || !open || selected==12);
+        hint.setHidden(covered || !open || selected!=12);
         timer.setHidden(covered || open || current == 0);
     }
 
@@ -78,7 +88,7 @@ final class WaveControls {
             current = wave;
             phase = state;
             boolean dead = "dead".equals(phase), cleared = "cleared".equals(phase);
-            if (cleared && wave < 11) selected = wave+1;
+            if (cleared && wave < LINEUPS.length-1) selected = wave+1;
             visibility();
             title.setText(dead ? "Defeated on wave "+wave : cleared ? "Wave "+wave+" cleared" : "Secret double south trainer");
             reset.setText(wave == 0 ? "Waves" : "Reset wave");
@@ -95,7 +105,12 @@ final class WaveControls {
         }
     }
 
+    void bossHealth(int hp) {
+        bossHealth.setText("Sol Heredit   "+hp+" / 1500");
+    }
+
     private void refresh() {
+        visibility();
         label.setText("Wave "+selected);
         lineup.setText(LINEUPS[selected]);
         south.setText(forceSouth ? "<col=99ff66>X</col>" : "");
@@ -110,6 +125,7 @@ final class WaveControls {
     private Widget child(List<Widget> group,int type,int x,int y,int w,int h) {
         Widget child = parent.createChild(-1,type).setSize(w,h);
         if (!resizable) return child.setPos(x,y);
+        if (group == hud && x+w/2==256) return child.setPos(0,334-y-h,1,2);
         if (group == panel) return child.setPos(x+w/2-256,y+h/2-167,1,1);
         return child.setPos(x<256 ? x : 512-x-w,334-y-h,x<256 ? 0 : 2,2);
     }

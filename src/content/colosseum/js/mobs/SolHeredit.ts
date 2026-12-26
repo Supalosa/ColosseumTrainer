@@ -49,7 +49,7 @@ const PLAYER_DEATH_TAUNTS = [
   "I was just getting into my rhythm...",
 ];
 
-enum SolAnimations {
+export enum SolAnimations {
   Idle = 0, // 10874
   Walk = 1, // 10878
   SpearSlow = 2, // 10883
@@ -158,6 +158,16 @@ const LASER_TEST_FIRE_INTERVAL = 10;
 const PROTECTION_PRAYERS = ["Protect from Melee", "Protect from Range", "Protect from Magic"];
 
 export class SolHeredit extends Mob {
+  static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.solHeredit.id;
+
+  override get xpBonusMultiplier() {
+    return 1.85;
+  }
+
+  get combatMessage() {
+    return this.grappleParryMessage ?? this.eagerPrayerMessage ?? "";
+  }
+
   shouldRespawnMobs: boolean;
   // public for testing
   firstSpear = true;
@@ -592,6 +602,7 @@ export class SolHeredit extends Mob {
   }
 
   private doFirstSpear() {
+    if (!this.aggro) return;
     const LINE_LENGTH = 7;
     // slam under boss
     this.fillRect(this.location.x, this.location.y - this.size, this.location.x + this.size, this.location.y);
@@ -648,6 +659,7 @@ export class SolHeredit extends Mob {
   }
 
   private doSecondSpear() {
+    if (!this.aggro) return;
     const LINE_LENGTH = 7;
     // slam under boss
     this.fillRect(
@@ -969,7 +981,7 @@ export class SolHeredit extends Mob {
   }
 
   create3dModel() {
-    return CacheRenderModel.forRenderable(this, CacheRenderReferences.npc(12821), {
+    return CacheRenderModel.forRenderable(this, CacheRenderReferences.npc(SolHeredit.NPC_ID), {
       frameSoundDelayMs: SOL_FRAME_SOUNDS_DELAY_MS
     });
   }

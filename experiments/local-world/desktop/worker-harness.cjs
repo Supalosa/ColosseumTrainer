@@ -4,7 +4,19 @@ const nodeWorker = require('./node-worker.cjs')
 
 function decode(frame) {
   const [wave,phase,count] = frame.subarray(-3)
-  const start = frame.length - 3 - 30*count
+  const footer = wave===12 ? frame.length-5-frame.readUInt16BE(frame.length-5) : frame.length-3
+  let message='', feedback='', lasers=[], ground=[]
+  if (wave===12) {
+    let cursor = footer
+    const word = () => { cursor+=2; return frame.readUInt16BE(cursor-2) }
+    const text = () => { const length=word(); cursor+=length; return frame.toString('utf8',cursor-length,cursor) }
+    message = text()
+    feedback = text()
+    lasers = Array.from({length:word()},()=>[word(),word()])
+    while (cursor<frame.length-5) ground.push([word(),word(),word(),word(),word()])
+    assert.equal(cursor,frame.length-5)
+  }
+  const start = footer - 30*count
   const mobs = Array.from({length:count},(_,i) => {
     const offset = start + 30*i
     const [index,id,x,y,animation,hp,maxHp,a,b,c,d,facing,...orbs] =
@@ -14,27 +26,32 @@ function decode(frame) {
     return {index,id,x,y,animation,hp,maxHp,damage,hits,facing,orbs}
   })
   const shotCount = frame[start-1]
-  const shotStart = start - 1 - 18*shotCount
+  const shotStart = start - 1 - 20*shotCount
   const shots = Array.from({length:shotCount},(_,i) => {
-    const offset = shotStart + 18*i
-    const [id,delay,end,source,target,x,y,toX,toY] =
-      Array.from({length:9},(_,j) => frame.readUInt16BE(offset+2*j))
-    return {id,delay,end,source,target,x,y,toX,toY}
+    const offset = shotStart + 20*i
+    const [id,delay,end,source,target,x,y,toX,toY,impact] =
+      Array.from({length:10},(_,j) => frame.readUInt16BE(offset+2*j))
+    return {id,delay,end,source,target,x,y,toX,toY,impact}
   })
-  const trailer = shotStart-7-14
+  const skills = ['attack','defence','strength','range','magic']
+  const xpStart = shotStart-7-skills.length*4
+  const xp = Object.fromEntries(skills
+    .map((skill,i)=>[skill,frame.readUInt32BE(xpStart+i*4)]))
+  xp.hitpoint = frame.readUInt32LE(0)
+  const trailer = xpStart-14
   const [soundCount,combat,ranged,surge,special,flags,spot] =
     Array.from({length:7},(_,i)=>frame.readInt16BE(trailer+i*2))
   const end = trailer-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {wave,phase,mobs,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
+  return {wave,phase,xp,message,feedback,lasers,ground,mobs,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
 }
 
 module.exports = function desktopWorker(search="?desktop") {
-  let tick
+  let tick, now=0
   const frames = []
   const worker = nodeWorker(search, {
-    performance:{now:()=>0},
-    setInterval(fn,ms) { assert.equal(ms,600); tick=fn },
+    performance:{now:()=>now},
+    setTimeout(fn,ms) { assert.equal(ms,600); tick=()=>{now+=ms; fn()} },
     postMessage(data) { frames.push(Buffer.from(data)) }
   })
   assert.equal(frames.length,2)
@@ -50,3 +67,5 @@ module.exports = function desktopWorker(search="?desktop") {
   }
   return {spawn,initial,send,step,math:worker.Math}
 }
+
+module.exports.decode = decode

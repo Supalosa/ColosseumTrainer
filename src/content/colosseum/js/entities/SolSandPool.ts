@@ -12,7 +12,6 @@ import {
   Unit,
   Random,
   Location,
-  Trainer,
   GraphicsObject,
 } from "osrs-sdk";
 
@@ -75,8 +74,8 @@ export class SolSandPool extends Entity {
   tick() {
     ++this.age;
     // sand pools can damage after 3 ticks
-    const player = Trainer.player;
-    if (player.dying >= 0) {
+    const player = this.region.players[0];
+    if (!player || player.dying >= 0) {
       return;
     }
     if (this.age >= 2 && player.location.x === this.location.x && player.location.y === this.location.y) {

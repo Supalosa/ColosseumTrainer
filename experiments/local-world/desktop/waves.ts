@@ -1,3 +1,5 @@
+import { Obligator } from './obligator'
+import { EquipmentControls } from './sol'
 import { TimedPotion } from './effects'
 import { DelayedAction } from '../../../../osrs-sdk/src/sdk/DelayedAction'
 import { Settings } from '../../../../osrs-sdk/src/sdk/Settings'
@@ -25,6 +27,7 @@ class DesktopWavesRegion extends WavesRegion {
       .map(([slot,id]) => [slot,waveItem(id)])) as UnitEquipment
     const inventory = Array.from({length:28},(_,i)=>waveItem(wavesLoadout.inventory[i] ?? null))
     inventory.splice(24,3,new TimedPotion('combat'),new TimedPotion('ranged'),new TimedPotion('surge'))
+    inventory[27] = new Obligator()
     player.setUnitOptions({equipment,inventory})
     configureColosseumPlayer(player)
     player.currentStats.range = player.stats.range + Math.floor(player.stats.range*.1)+4
@@ -40,7 +43,7 @@ class DesktopWavesRegion extends WavesRegion {
   override midTick() {
     // Native movement packets consume true tiles. No SDK renderer runs
     // client ticks to drain its separate interpolation queues.
-    for (const unit of [...this.players, ...this.mobs]) unit.visualPath.length = 0
+    for (const unit of this.mobs) unit.visualPath.length = 0
   }
 
   override onGameOver() {
@@ -62,6 +65,7 @@ export function createWaveRegion(wave:number,forceDoubleSouth=false,npcsAggressi
   if (!Number.isInteger(wave) || !(wave in WAVE_COMPOSITIONS)) throw Error('Invalid Colosseum wave')
   // Each worker owns one arena. Never carry delayed attacks into a retry.
   DelayedAction.reset()
+  EquipmentControls.instance.resetEquipmentInteractions()
   Settings.use3dView = false
   colosseumSettings.set({waveNumber:wave,forceDoubleSouth,npcsAggressive}, false)
   return new DesktopWavesRegion([])

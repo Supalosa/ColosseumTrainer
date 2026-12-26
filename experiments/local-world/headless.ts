@@ -1,7 +1,7 @@
 export const InputController = {controller:{onWorldTick(){}}}
 export const ControlPanelController = {controller:{onWorldTick(){}}}
 export const XpDropController = {controller:{tick(){},registerXpDrop(){}}}
-export const Viewport = {viewport:{tick(){}}}
+export const Viewport = {viewport:{tick(){},components:{push(){}}}}
 export const Trainer = {}
 export const ImageLoader = {createImage(){return null}}
 export const sounds:number[] = []
@@ -35,4 +35,5 @@ export class BasicModel {}
 export class CanvasSpriteModel {}
 export class CacheRenderInstancedModel {}
 export class ColosseumScene {}
-export class SolHeredit {}
+export class LaserOrbModel {}
+export class SandPoolModel {}

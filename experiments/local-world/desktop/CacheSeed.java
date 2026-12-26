@@ -16,7 +16,7 @@ final class CacheSeed {
         try {
             if (Files.exists(marker) && version.equals(Files.readString(marker))
                     && Files.isRegularFile(dir.resolve("main_file_cache.dat2"))) return;
-            byte[] seed = read();
+            byte[] seed = WasmFiles.ENABLED ? WasmFiles.read(WasmFiles.SEED, null) : read();
             if (seed == null) return;
             Files.createDirectories(dir);
             Files.deleteIfExists(marker);

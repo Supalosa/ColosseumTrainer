@@ -1,5 +1,14 @@
+import {ScytheOfVitur} from '../../../../osrs-sdk/src/content/weapons/ScytheOfVitur'
+import {PoweredStaff} from '../../../../osrs-sdk/src/sdk/weapons/PoweredStaff'
+import {AttackStyle} from '../../../../osrs-sdk/src/sdk/AttackStylesController'
+import {FremennikWarbander} from '../../../src/content/colosseum/js/mobs/FremennikWarband'
+import {SolHeredit,SolAnimations} from '../../../src/content/colosseum/js/mobs/SolHeredit'
+import {SolGroundSlam} from '../../../src/content/colosseum/js/entities/SolGroundSlam'
+import {GraphicsObject} from './sol'
 import {effects} from './effects'
-import {SoundCache} from '../headless'
+import {serpentEndCycle} from '../../../src/content/colosseum/js/mobs/SerpentShaman'
+import {shockwaveEndCycle} from '../../../src/content/colosseum/js/mobs/ShockwaveColossus'
+import {sound,SoundCache} from '../headless'
 import {COLOSSEUM_ASSETS} from '../../../src/assets'
 import type {Mob} from '../../../../osrs-sdk/src/sdk/Mob'
 import type {Unit} from '../../../../osrs-sdk/src/sdk/Unit'
@@ -54,7 +63,26 @@ const npcDefinitions = new Map<number, Definition[keyof Definition]["animations"
 function npcAnimation(mob:Mob, id:number) {
   const pose = takeAnimation(mob)
   const anim = npcDefinitions.get(id)
-  if (!anim || pose < 0) return -1
+  if (!anim) return -1
+  if (pose < 0) {
+    // An attack or death takes priority over a same-tick block.
+    return mob.lastHitAgo === 0 && 'defend' in anim && !mob.isDying() ? anim.defend : -1
+  }
+  if (mob instanceof SolHeredit) {
+    // The manifest orders these by semantic pose. Its final two keys
+    // refer to the death and landing sequences respectively.
+    const sol = COLOSSEUM_ASSETS.npcs.solHeredit.animations
+    switch (pose) {
+      case SolAnimations.Land: return sol.death
+      case SolAnimations.Death: return sol.attackAlt5
+      case SolAnimations.SpearSlow: return sol.attack
+      case SolAnimations.Grapple: return sol.attackAlt1
+      case SolAnimations.Shield: return sol.attackAlt2
+      case SolAnimations.TripleAttackLong: return sol.attackAlt3
+      case SolAnimations.TripleAttackShort: return sol.attackAlt4
+      default: return -1
+    }
+  }
   if (pose === mob.deathAnimationId) return anim.death
   if ('tripleCharge' in anim) return pose === 2 ? anim.tripleCharge : anim.tripleThrow
   if ('rangeAttack' in anim) return pose === 2 ? anim.rangeAttack : anim.artilleryAttack
@@ -66,23 +94,50 @@ function npcAnimation(mob:Mob, id:number) {
 
 function shots(player:Player) {
   const records:number[] = []
+  let scythePlayed = false
   // The game client owns the visual lifetime. Drain the SDK's newly
   // launched graphics once, leaving its hit resolution queues intact.
   for (const {projectile:p,startLocation} of player.region.projectileGraphics.splice(0)) {
     const v = p.options.visuals
     if (v.projectileSound) SoundCache.play(v.projectileSound)
-    if (p.options.sound) SoundCache.play(p.options.sound)
+    // Revision 243 sends one sound 2524 on the swing tick. The SDK
+    // attaches it to all three damage rolls, even on the same target.
+    if (p.options.sound && !(scythePlayed && p.weapon instanceof ScytheOfVitur)) {
+      SoundCache.play(p.options.sound)
+      if (p.weapon instanceof ScytheOfVitur) scythePlayed = true
+    }
     if (v.hidden || !v.spotAnim) continue
     // Keep visual launch timing separate from the SDK's damage tick.
     let start = v.startCycleOffset ?? (v.visualDelayTicks ?? 0)*30
     let end = v.endCycleOffset ?? p.totalDelay*30 - (v.hitEarlyCycleOffset ?? (v.visualHitEarlyTicks ?? 0)*30)
+    const sfx = COLOSSEUM_ASSETS.sounds
+    const gfx = COLOSSEUM_ASSETS.spotAnims
+    // Protection can zero the damage of an accurate cast without suppressing its impact.
+    const accurate = p.weapon?.lastHitHit
+    let impact = 0
     switch (v.spotAnim.id) {
-      case 2673: start = 58; end = 90; break
       case 2126: start = 56; break
-      case 1459:
-        start = 67
-        // Fit the Shaman's observed 80-cycle minimum and four-cycle steps.
-        end = Math.max(80,start + p.distance*4)
+      case gfx.fremennikSeerProjectile.id:
+        sound(sfx.fremennikSeerCast.id)
+        if (accurate) impact = gfx.fremennikSeerImpact.id
+        break
+      case gfx.javelinColossusProjectile.id:
+        if (accurate) sound(sfx.javelinColossusAttack.id,end)
+        break
+      case gfx.serpentShamanProjectile.id:
+        end = serpentEndCycle(p.distance)
+        if (accurate) {
+          impact = gfx.serpentImpact.id
+          sound(sfx.serpentImpact.id,end)
+        }
+        break
+      case gfx.shockwaveColossusProjectile.id:
+        end = shockwaveEndCycle(p.distance)
+        if (accurate) impact = gfx.shockwaveImpact.id
+        sound(sfx.shockwaveImpact.id,end)
+        break
+      case gfx.javelinArtilleryTarget.id:
+        sound(sfx.javelinArtillery.id)
         break
     }
     const to = 'location' in p.to ? p.to.location : p.to
@@ -90,9 +145,75 @@ function shots(player:Player) {
     records.push(v.spotAnim.id,start,Math.max(start+1,end),
       p.from === player ? 0 : indices.get(p.from) ?? -1,
       p.to === player ? 0 : 'location' in p.to ? indices.get(p.to) ?? -1 : -1,
-      1798+Math.round(startLocation.x),Math.round(3132-startLocation.y),Math.round(1798+to.x+centre),Math.round(3132-to.y+centre))
+      1798+Math.round(startLocation.x),Math.round(3132-startLocation.y),Math.round(1798+to.x+centre),Math.round(3132-to.y+centre),impact)
   }
   return records
+}
+
+// Sol has a separate variable-length footer. Ground effects are independent
+// of actor tracking and can cover more than 255 tiles in a single update.
+function solFrame(player:Player, boss:SolHeredit|undefined) {
+  const data:number[] = []
+  const word = (value:number) => data.push(value>>>8,value&255)
+  const text = (value:string) => {
+    const bytes = new TextEncoder().encode(value)
+    word(bytes.length)
+    data.push(...bytes)
+  }
+  text((boss?.overheadText ?? '').replace(/<[^>]*>/g,''))
+  text(boss?.combatMessage ?? '')
+  const tile = ({x,y}:{x:number,y:number}) => { word(1798+x); word(3132-y) }
+  const lasers = boss?.laserOrbs ?? []
+  word(lasers.length)
+  for (const orb of lasers) tile(orb.location)
+  const entities = player.region.entities
+  for (let i=entities.length-1; i>=0; i--) {
+    const e = entities[i]
+    if (e instanceof GraphicsObject) {
+      word(e.spotAnimId)
+      tile(e.location)
+      word(e.options.delay ?? 0)
+      word(Math.round((e.options.height ?? 0)*128))
+      entities.splice(i,1)
+    } else if (e instanceof SolGroundSlam && e.age===0) {
+      word(COLOSSEUM_ASSETS.spotAnims.solDust.id)
+      tile(e.location)
+      word(Math.round((e.delay ?? 0)*30))
+      word(0)
+    }
+  }
+  word(data.length)
+  return data
+}
+
+// XP belongs to the session. A wave reset replaces the SDK player, but the
+// client keeps its skill totals. Carry fractional awards between attacks.
+const skills = ['attack','defence','strength','range','magic'] as const
+export const experience = new Map<string,number>()
+function collectXp(player:Player) {
+  // The headless SDK leaves the attack's awards on the player in place of
+  // sending them to a canvas. Drain once, including multi-hit weapons.
+  const weapon = player.equipment.weapon
+  const defensiveCast = weapon instanceof PoweredStaff && weapon.attackStyle() === AttackStyle.LONGRANGE
+  for (const {skill,xp} of player.xpDrops) {
+    if (xp <= 0) continue
+    // The SDK has already applied the individual target's bonus. Use
+    // exact thirds for HP and the recorded defensive powered-staff split
+    // (4/3 Magic, 1 Defence per damage instead of the SDK's 2 each).
+    let award = xp
+    if (skill === 'hitpoint') award = xp / 1.33 * 4 / 3
+    else if (defensiveCast && skill === 'magic') award = xp * 2 / 3
+    else if (defensiveCast && skill === 'defence') award = xp / 2
+    // Keep tenths per hitsplat before summing. Only the displayed total
+    // is whole XP. Avoid losing a tenth to floating-point roundoff.
+    const tenths = Math.floor(award * 10 + 1e-8)
+    const previous = Math.round((experience.get(skill) ?? 0) * 10)
+    experience.set(skill,(previous + tenths) / 10)
+  }
+  player.clearXpDrops()
+}
+function totalXp(skill:string) {
+  return Math.min(200_000_000,13_034_431+Math.floor(experience.get(skill) ?? 0))
 }
 
 export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number) {
@@ -108,16 +229,24 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     }
     byIndex.set(index,mob)
   }
+  const sol = wave===12 ? solFrame(player,mobs.find(m=>m instanceof SolHeredit) as SolHeredit|undefined) : []
   const projectiles = shots(player)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + 7 + projectiles.length*2 + 1 + 30*mobs.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + 30*mobs.length + sol.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
   for (const value of trailer) {
     data.setUint16(offset,value)
     offset += 2
+  }
+  collectXp(player)
+  // HP already has a little-endian UPDATE_STAT packet at the start of the frame.
+  data.setUint32(0,totalXp('hitpoint'),true)
+  for (const skill of skills) {
+    data.setUint32(offset,totalXp(skill))
+    offset += 4
   }
   const {attack,defence,strength,range,magic} = player.currentStats
   out.set([attack,defence,strength,range,magic],offset)
@@ -127,22 +256,25 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     data.setUint16(offset,value)
     offset += 2
   }
-  out[offset++] = projectiles.length/9
+  out[offset++] = projectiles.length/10
   for (const mob of mobs) {
     const index = indices.get(mob)!
     const id = (mob.constructor as typeof Mob & {NPC_ID:number}).NPC_ID
     if (!Number.isInteger(id)) throw Error('Missing Colosseum NPC definition')
+    const facing = mob instanceof FremennikWarbander ? mob.facingTarget : mob.aggro
     const damage = hits(mob)
     const orbs = ['first-orb','second-orb','third-orb'].map(channel =>
       mob.spotAnims.find(spot=>spot.channel===channel)?.id ?? -1)
     // Trainer and client both anchor large NPCs at the south-west tile.
     for (const value of [index,id,1798+mob.location.x,3132-mob.location.y,npcAnimation(mob,id),
       mob.currentStats.hitpoint,mob.stats.hitpoint,...Array.from({length:4},(_,i)=>damage[i] ?? -1),
-      Number(mob.aggro === player && !mob.isDying() && !player.isDying()),...orbs]) {
+      Number(facing === player && !mob.isDying() && !player.isDying()),...orbs]) {
       data.setUint16(offset,value)
       offset += 2
     }
   }
+  out.set(sol,offset)
+  offset += sol.length
   out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase),mobs.length],offset)
   return out
 }

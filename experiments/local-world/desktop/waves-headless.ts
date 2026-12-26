@@ -9,6 +9,17 @@ export { createJsonSettingsStorage } from '../../../../osrs-sdk/src/sdk/Settings
 export function createSettingsStore<T extends object>({defaults}:SettingsStoreOptions<T>) {
   return new SettingsStore<T>({defaults})
 }
+export { DelayedAction } from '../../../../osrs-sdk/src/sdk/DelayedAction'
+export { Projectile } from '../../../../osrs-sdk/src/sdk/weapons/Projectile'
+export { LineOfSight } from '../../../../osrs-sdk/src/sdk/LineOfSight'
+export { AttackIndicators } from '../../../../osrs-sdk/src/sdk/Mob'
+export { Weapon } from '../../../../osrs-sdk/src/sdk/gear/Weapon'
+export { EquipmentTypes } from '../../../../osrs-sdk/src/sdk/Equipment'
+export { CollisionType } from '../../../../osrs-sdk/src/sdk/Collision'
+export { LineOfSightMask } from '../../../../osrs-sdk/src/sdk/LineOfSight'
+export { InvisibleMovementBlocker } from '../../../../osrs-sdk/src/content/MovementBlocker'
+export { Button, Trainer, CacheRenderInstancedModel, TileMarkerModel } from '../headless'
+export { GraphicsObject, EquipmentControls } from './sol'
 export { Mob } from '../../../../osrs-sdk/src/sdk/Mob'
 export { Random } from '../../../../osrs-sdk/src/sdk/Random'
 export { Collision } from '../../../../osrs-sdk/src/sdk/Collision'

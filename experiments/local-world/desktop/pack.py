@@ -1,12 +1,15 @@
 """Build local JS5 responses from an OpenRS2 disk store without changing it."""
 import bz2
 import gzip
+import hashlib
 import os
 import struct
 import zlib
 from pathlib import Path
 
-cache = Path(os.environ.get('DESKTOP_CACHE', '../../../osrs-sdk/.cache-render/openrs2/2671/cache'))
+# The supplied disk store is OpenRS2 2807 (revision 243).
+cache = Path(os.environ.get('DESKTOP_CACHE', '../../.cache-render/openrs2/2807/cache'))
+print('Packing desktop cache from', cache)
 data = (cache / 'main_file_cache.dat2').read_bytes()
 out = Path('out/desktop')
 toc = bytearray()
@@ -108,6 +111,11 @@ with (out / 'cache.pack.tmp').open('wb') as stream:
             if revision is not None:
                 seed_group(a, group, body + revision[group])
     add(stream, 255, 255, struct.pack('>BI', 0, len(master))+master)
+# Reject a mislabeled default store before replacing the working pack.
+# Explicit DESKTOP_CACHE builds may use other layouts and load pages on demand.
+if 'DESKTOP_CACHE' not in os.environ and hashlib.sha256(toc).hexdigest() != (
+        'e2f74506a8928bbf703190c471a5bc17895c8dd3d05554f9862ceb66f7ece918'):
+    raise ValueError(f'{cache} does not match the OpenRS2 2807 pack index')
 (out / 'cache.idx.tmp').write_bytes(toc)
 with (out / 'cache.seed.tmp').open('wb') as seed:
     # A sequence of (file number, length, bytes). 256 denotes dat2.

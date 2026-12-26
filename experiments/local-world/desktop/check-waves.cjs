@@ -11,8 +11,46 @@ assert.deepEqual(Array.from({length:14},(_,i)=>equipment(initial,i)),[
 ])
 assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   27610,26235,22325,20997,33639,22322,12695,22461,23995,22981,28310,27238,
-  29801,28951,27235,27241,13652,6685,6685,6685,6685,3024,3024,3024,23685,23733,30875,-1
+  29801,28951,27235,27241,13652,6685,6685,6685,6685,3024,3024,3024,23685,23733,30875,34715
 ])
+
+// Equipping the two-handed weapon returns both pieces of melee gear.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.step({equip:5,item:22322})
+  const melee = world.step({equip:8,item:23995})
+  assert.deepEqual([equipment(melee,3),equipment(melee,5)],[23995,22322])
+  const wield = world.step({equip:27,item:34715})
+  assert.deepEqual([equipment(wield,3),equipment(wield,5)],[34715,-1])
+  assert.deepEqual([inventory(wield,27),inventory(wield,8)],[23995,22322])
+}
+
+// Thrust through two Fremenniks with the third just off the line.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.math.random = () => 0.4
+  const wield = world.step({equip:27,item:34715})
+  assert.deepEqual([equipment(wield,3),inventory(wield,27)],[34715,27275])
+  assert.deepEqual(wield.sounds,[[2247,0]])
+  const appearance = Buffer.from(wield.player.subarray(117,117+wield.player[116])).reverse().map(b=>b-128)
+  assert.ok(appearance.includes(Buffer.from('3b163b173b173b183b173b173b19','hex')))
+  world.send({equip:9,item:22981})
+  world.send({equip:12,item:29801})
+  world.step({prayer:35})
+  world.send({wave:1,aggressive:false})
+  const start = Array.from({length:6},()=>world.step()).pop()
+  world.send({attack:start.mobs[1].index})
+  const frames = Array.from({length:8},()=>world.step())
+  assert.deepEqual(frames.flatMap((f,i)=>f.spot===4425 ? [i] : []),[2,7])
+  assert.deepEqual(frames[2].sounds,[[12655,30],[12654,26],[12657,11]])
+  assert.deepEqual(frames[3].mobs.map(m=>m.hits.length),[0,1,1,0])
+  const damage = frames[3].mobs[1].damage + frames[3].mobs[2].damage
+  // Zeal with 118 Strength and +106 gear strength gives a one-tile max
+  // of 43. The guaranteed max hit and the normal 0.4 roll land together.
+  assert.deepEqual(frames[3].mobs.map(m=>m.hits),[[],[43],[17],[]])
+  assert.equal(frames[2].xp.strength-start.xp.strength,damage*4*1.125)
+  assert.equal(frames[2].xp.hitpoint-start.xp.hitpoint,90)
+}
 
 // Each potion is an independent SDK item with a three-tick drink cooldown.
 const brew = step({eat:17,item:6685})
@@ -30,6 +68,7 @@ assert.equal(inventory(step({eat:7,item:22461}),7),22464)
 const setup = step({wave:2,setup:true})
 assert.deepEqual([setup.wave,setup.phase,setup.hp,inventory(setup,17)],[2,0,99,6685])
 assert.deepEqual(setup.levels,boosted)
+assert.equal(inventory(setup,27),34715)
 assert.equal(step().phase,0)
 
 function start(wave,options={}) {
@@ -50,12 +89,75 @@ assert.deepEqual(passive.mobs.slice(3).map(m=>[m.x,m.y]).sort(),[[1821,3103],[18
 for (let t=1;t<=10;t++) {
   const frame = step()
   assert.equal(frame.ticks,t)
-  assert.deepEqual(frame.mobs,passive.mobs)
+  assert.deepEqual(frame.mobs,passive.mobs.map(m=>({...m,animation:-1})))
   assert.equal(frame.shots.length,0)
+}
+
+// XP is sent on the attack roll. Impact, boosts, and resetting the
+// encounter must neither repeat the award nor reset session progress.
+for (const [slot,item,delay,expected] of [
+  [null,27275,1,{magic:70,defence:52,hitpoint:70}],
+  [0,27610,1,{range:173,hitpoint:57}],
+  [2,22325,4,{strength:110,hitpoint:36}]
+]) {
+  const arena = require('./worker-harness.cjs')('?desktop&waves')
+  arena.math.random = () => 0.4
+  arena.send({wave:1,aggressive:false})
+  for (let i=0; i<5; i++) arena.step()
+  const target = arena.step().mobs[0]
+  if (slot!==null) arena.send({equip:slot,item})
+  arena.send({attack:target.index})
+  for (let i=1; i<delay; i++) assert.deepEqual(arena.step().xp,initial.xp)
+  const launch = arena.step()
+  assert.equal(launch.mobs[0].damage,-1)
+  if (slot===2) assert.deepEqual(launch.sounds,[[2524,0]])
+  for (const [skill,xp] of Object.entries(initial.xp)) {
+    assert.equal(xp,13034431)
+    assert.equal(launch.xp[skill],xp+(expected[skill] ?? 0))
+  }
+  assert.deepEqual(arena.step().xp,launch.xp)
+  if (slot===0) {
+    // The two Berserker hits (12 + 8) get 10%, the Seer hit (19) gets
+    // 12.5%. Preserve the fractional XP between volleys.
+    arena.step()
+    arena.step()
+    assert.equal(arena.step().xp.hitpoint,initial.xp.hitpoint+115)
+  }
+  const reset = arena.step({wave:1,setup:true})
+  if (slot!==0) assert.deepEqual(reset.xp,launch.xp)
+  assert.deepEqual(arena.step({eat:17,item:6685}).xp,reset.xp)
+}
+
+// Check the XP that the plugin receives against the following tick's
+// actual hitsplats. One Scythe sound per swing, including repeat swings.
+{
+  const arena = require('./worker-harness.cjs')('?desktop&waves')
+  arena.math.random = () => 0.61
+  arena.send({wave:12})
+  for (let i=0;i<5;i++) arena.step()
+  const spawn = arena.step()
+  arena.send({equip:2,item:22325})
+  arena.send({attack:spawn.mobs[0].index})
+  let last = spawn
+  for (let tick=1;tick<=8;tick++) {
+    const frame = arena.step()
+    const swing = tick===2 || tick===7
+    assert.deepEqual(frame.sounds.filter(([id])=>id===2524),swing ? [[2524,0]] : [])
+    if (swing) {
+      const hp = frame.xp.hitpoint-last.xp.hitpoint
+      assert.equal(Math.round(hp*0.75/1.85),39)
+      assert.equal(frame.xp.strength-spawn.xp.strength,tick===2 ? 288 : 577)
+    } else assert.deepEqual(frame.xp,last.xp)
+    if (tick===3 || tick===8) assert.deepEqual(frame.mobs[0].hits,[22,11,6])
+    last=frame
+  }
 }
 
 // Fix the formation and roll misses so every wave reaches reinforcements.
 math.random = () => 0.999
+const miss = step({attack:start(12).mobs[0].index})
+assert.equal(miss.shots.length,1)
+assert.deepEqual(miss.xp,initial.xp)
 const shadowTarget = start(1,{aggressive:false}).mobs[0]
 const cast = step({attack:shadowTarget.index})
 assert.equal(cast.spot,2125)
@@ -86,22 +188,36 @@ const compositions = [
   [manticore,manticore,javelin,shockwave]
 ]
 const projectileSources = new Map([
-  [9,12814], [130,12815], [1459,shaman], [2673,javelin], [1341,shockwave],
+  [9,12814], [130,12815], [1459,shaman], [2673,javelin], [2520,shockwave],
+  [1446,javelin], [2674,javelin], [2265,javelin],
   [2681,manticore], [2683,manticore], [2685,manticore]
 ])
 const seenShots = new Set()
 const charges = new Set()
 for (const [i,composition] of compositions.entries()) {
   const {mobs} = start(i+1)
+  const specials = new Map()
   assert.deepEqual(mobs.map(m=>m.id),[...warband,...composition])
   assert(mobs.every(m=>m.hp===m.maxHp && m.hp>0))
+  assert(mobs.filter(m=>warband.includes(m.id) || m.id===shaman).every(m=>m.animation===10861))
   assert.equal(new Set(mobs.map(m=>m.index)).size,mobs.length)
   const first = step().mobs[0]
+  assert.equal(first.facing,0)
   assert.notDeepEqual([first.x,first.y],[mobs[0].x,mobs[0].y])
-  for (let t=2; t<=66; t++) {
+  for (let t=2; t<66; t++) {
     const frame = step()
     assert.equal(frame.mobs.length,mobs.length)
+    if (i === 0 && t <= 18) {
+      // Count from the NPC spawn frame, including the approach. Movement
+      // skips the 3/4/5 slots without shifting later slots.
+      const expected = new Map([[3,10856],[4,10853],[5,10850]])
+      assert.deepEqual(frame.mobs.slice(0,3).filter(m=>m.animation!==-1).map(m=>m.animation),
+        t>=9 && expected.has(t%6) ? [expected.get(t%6)] : [])
+    }
+    if (t === 18) assert(frame.mobs.slice(0,3).every(m => m.facing === 1))
+    assert.equal(frame.hp,99)
     for (const mob of frame.mobs) {
+      if (mob.animation===10893) specials.set(mob.index,t)
       for (const orb of mob.orbs) if (orb !== -1) {
         assert.equal(mob.id,manticore)
         charges.add(orb)
@@ -111,18 +227,41 @@ for (const [i,composition] of compositions.entries()) {
       const source = frame.mobs.find(m=>m.index===shot.source)
       assert(source)
       assert.equal(source.id,projectileSources.get(shot.id))
+      if ([1446,2674,2265].includes(shot.id)) {
+        const explosion = shot.id===2265
+        assert.equal(t-specials.get(source.index),explosion ? 6 : 3)
+        assert.deepEqual([shot.target,shot.toX,shot.toY,shot.delay],[65535,1815,3108,explosion ? 0 : 30])
+        if (shot.id===1446) {
+          assert(frame.sounds.some(([id])=>id===8356))
+          send({target:[-6,0]}) // dodge the locked tile
+        } else if (explosion) send({target:[-7,0]})
+        seenShots.add(shot.id)
+        continue
+      }
       assert.equal(shot.target,0)
-      assert.deepEqual([shot.toX,shot.toY],[1815,3108])
+      assert.equal(shot.toY,3108)
+      const distance = Math.max(Math.abs(shot.x-shot.toX),Math.abs(shot.y-shot.toY))
+      if (shot.id===130 || shot.id===9) {
+        assert.deepEqual([t%6,shot.delay,shot.end],[shot.id===130 ? 4 : 5,10,30])
+        if (shot.id===130) assert(frame.sounds.some(([id])=>id===7961))
+      }
       assert(shot.end > shot.delay)
       if (shot.id===2673) assert.deepEqual([shot.delay,shot.end],[58,90])
-      if (shot.id===1459) assert.equal(shot.delay,67)
+      if (shot.id===1459)
+        assert.deepEqual([source.animation,shot.delay,shot.end],[10859,67,Math.max(80,67+4*distance)])
+      if (shot.id===2520) {
+        assert.deepEqual([source.animation,shot.delay,shot.end],[10903,50,76+8*distance])
+        assert(frame.sounds.some(([id,delay])=>id===5774 && delay===shot.end))
+      }
       seenShots.add(shot.id)
     }
   }
-  const extra = step().mobs.slice(mobs.length)
+  const arrival = step()
+  assert.equal(arrival.ticks,66)
+  const extra = arrival.mobs.slice(mobs.length)
   const reinforcements = [[12810],[shaman,12810],[12812],[shaman,12812]]
   assert.deepEqual(extra.map(m=>m.id),reinforcements[Math.floor(i/3)])
-  if (i>=6) assert.equal(extra.find(m=>m.id===12812).animation,10845)
+  for (const mob of extra) assert.equal(mob.animation,({12810:10862,12811:10861,12812:10845})[mob.id])
   // The SDK promotes new mobs to the front of its array on the next tick.
   const moved = step().mobs
   for (const mob of [...mobs,...extra])
@@ -131,6 +270,35 @@ for (const [i,composition] of compositions.entries()) {
 
 assert.deepEqual(charges,new Set([2681,2683,2685]))
 assert.deepEqual(seenShots,new Set(projectileSources.keys()))
+
+// Standing still through the fifth attack takes typeless damage six ticks later.
+start(2)
+for (let t=1; t<=29; t++) {
+  const frame = step()
+  const ranger = frame.mobs.find(m=>m.id===javelin)
+  if (t>=3 && t%5===3) assert.equal(ranger.animation,t===23 ? 10893 : 10892)
+  assert.equal(frame.hp,t===29 ? 59 : 99)
+}
+
+// A shorter approach allows the initial Seer and Archer slots. Accurate
+// attacks carry native impact graphics even when the damage roll is zero.
+math.random = () => 0.001
+start(2)
+step()
+step()
+const volley = step()
+assert.deepEqual(volley.shots.map(s=>[s.id,s.end,s.impact]),[[1459,103,1460],[2673,90,0]])
+assert.deepEqual(volley.sounds,[[8339,103],[8348,90]])
+const seer = step()
+assert.deepEqual(seer.shots.map(s=>[s.id,s.impact]),[[130,131]])
+assert.equal(seer.ticks,4)
+assert.deepEqual(step().shots.map(s=>s.id),[9])
+start(7)
+step()
+step()
+const shock = step()
+assert.deepEqual(shock.shots.map(s=>[s.id,s.end,s.impact]),[[2673,90,0],[2520,156,2254]])
+assert.deepEqual(shock.sounds,[[8348,90],[5774,156]])
 
 // Defeat, restart and win using only normal worker inputs and seeded rolls.
 let seed = 1
@@ -182,4 +350,46 @@ for (const roll of [0.31,0.79]) {
   }
 }
 
-console.log('Trainer setup, gear, potions, all 11 waves, reinforcements, projectiles, manticore charges, combat, defeat, retry and victory passed')
+// Sol enters alone, even if a regular wave's formation controls were set.
+math.random = () => 0.61
+state = start(12,{south:true,aggressive:false})
+assert.deepEqual(state.mobs.map(m=>[m.id,m.x,m.y,m.hp,m.maxHp,m.animation]),
+  [[12821,1823,3108,1500,1500,10877]])
+send({equip:2,item:22325})
+send({attack:state.mobs[0].index})
+for (let t=1; t<=9; t++) {
+  state = step()
+  assert.equal(state.mobs.length,1)
+  if (t===6) {
+    assert.equal(state.mobs[0].animation,10883)
+    assert.match(state.message,/footwork/)
+    assert(state.mobs[0].hp<1500)
+  }
+  if (t===8) {
+    assert(state.ground.length>0)
+    assert(state.ground.every(([id,x,y])=>id===2669 && x>1817 && x<1832 && y>3099 && y<3114))
+  } else assert.equal(state.ground.length,0)
+  assert.equal(state.hp,t===9 ? 64 : 99)
+}
+// Four scythe attacks cross 1,350 HP. A crystal appears, then pools
+// spawn under the player and begin dealing damage two ticks later.
+for (let t=10; t<=20; t++) state = step()
+assert(state.mobs[0].hp<=1350)
+assert.equal(state.lasers.length,1)
+const firstCrystal = state.lasers[0]
+state = step()
+assert(state.ground.some(([id,x,y])=>id===2698 && x===1825 && y===3107))
+assert(state.sounds.some(([id])=>id===8053))
+const beforePool = state.hp
+assert.equal(step().hp,beforePool)
+assert(step().hp<beforePool)
+step()
+assert.notDeepEqual(step().lasers[0],firstCrystal)
+for (let t=0; t<40 && state.phase===2; t++) state = step()
+assert.equal(state.phase,4)
+const retry = start(12)
+assert.deepEqual([retry.mobs[0].hp,retry.message,retry.ground,retry.lasers],[1500,'',[],[]])
+assert.equal(step({wave:12,setup:true}).phase,0)
+assert.equal(start(2).mobs.length,5)
+
+console.log('Trainer setup, gear, potions, combat XP, all 12 waves, reinforcements, projectiles, manticore charges, combat, defeat, retry and victory passed')

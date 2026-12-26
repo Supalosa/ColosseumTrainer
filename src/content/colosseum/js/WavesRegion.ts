@@ -2,21 +2,25 @@ import { cacheSound, Manticore, Player, Random, Settings, Sound, SoundCache, Til
 import type { Loadout, Mob } from "osrs-sdk";
 
 import { colosseumLoadout } from "./ColosseumLoadout";
+import { spawnSol } from "./SolArena";
 import { ColosseumRegion } from "./ColosseumRegion";
 import { ColosseumScene } from "./ColosseumScene";
 import { colosseumSettings } from "./ColosseumSettings";
 import { COLOSSEUM_ASSETS } from "../../../assets";
 import {
   FremennikWarbandArcher,
+  FremennikWarbandAnimations,
   FremennikWarbandBerserker,
   FremennikWarbandSeer,
   JavelinColossus,
   JaguarWarrior,
+  JaguarWarriorAnimations,
   LineOfSightPillar1x1,
   LineOfSightPillar3x3,
   Minotaur,
   MinotaurAnimations,
   SerpentShaman,
+  SerpentShamanAnimations,
   ShockwaveColossus,
 } from "./mobs";
 import { withWaveSpawnPathing } from "./mobs/WaveSpawnPathing";
@@ -41,6 +45,7 @@ export const WAVE_COMPOSITIONS = {
   9: { shaman: 0, javelin: 1, manticore: 2, shockwave: 0 },
   10: { shaman: 0, javelin: 2, manticore: 2, shockwave: 0 },
   11: { shaman: 0, javelin: 1, manticore: 2, shockwave: 1 },
+  12: { sol: 1 },
 } as const;
 
 export type WaveNumber = keyof typeof WAVE_COMPOSITIONS;
@@ -121,7 +126,8 @@ export const COLOSSEUM_SPAWN_POINTS = [
 // spawns that lead to double souths
 const SOUTH_SPAWN_1 = { x: 26, y: 33 } as const;
 const SOUTH_SPAWN_2 = { x: 23, y: 29 } as const;
-const REINFORCEMENT_DELAY_TICKS = 67;
+// All 16 observed arrivals were 66 ticks after the initial NPC_INFO spawn.
+const REINFORCEMENT_DELAY_TICKS = 66;
 const FREMENNIK_ARCHER_SPAWN_TOP_LEFT = { x: 22, y: 21 } as const;
 const FREMENNIK_ARCHER_SPAWN_SIZE = 7;
 const REINFORCEMENT_START_X = 25;
@@ -371,6 +377,15 @@ export class WavesRegion extends ColosseumRegion {
     }
 
     const composition = WAVE_COMPOSITIONS[this.selectedWave];
+    if ("sol" in composition) {
+      player.setLocation({ x: 27, y: 29 });
+      player.moveTo(27, 29);
+      spawnSol(this, player);
+      this.reinforcementsSpawned = true;
+      this.wavePhase = "active";
+      this.pendingMobs = [];
+      return;
+    }
     const waveMobs = [
       ...this.waveMobPool.shaman.slice(0, composition.shaman),
       ...this.waveMobPool.javelin.slice(0, composition.javelin),
@@ -404,6 +419,7 @@ export class WavesRegion extends ColosseumRegion {
     randomizedMobs.forEach((mob) => {
       if (aggressive) mob.setAggro(player);
       this.addMob(mob);
+      if (mob instanceof SerpentShaman) mob.playAnimation(SerpentShamanAnimations.Spawn);
     });
     this.pendingMobs = [];
     this.spawnEligibilityPlayerLocation = null;
@@ -456,6 +472,8 @@ export class WavesRegion extends ColosseumRegion {
       if (aggressive) mob.setAggro(player);
       this.addMob(mob);
       if (mob instanceof Minotaur) mob.playAnimation(MinotaurAnimations.Spawn);
+      if (mob instanceof JaguarWarrior) mob.playAnimation(JaguarWarriorAnimations.Spawn);
+      if (mob instanceof SerpentShaman) mob.playAnimation(SerpentShamanAnimations.Spawn);
     });
     this.reinforcementsSpawned = true;
   }
@@ -477,6 +495,7 @@ export class WavesRegion extends ColosseumRegion {
     [pool.berserker, pool.archer, pool.seer].forEach((mob) => {
       if (aggressive) mob.setAggro(player);
       this.addMob(mob);
+      mob.playAnimation(FremennikWarbandAnimations.Spawn);
     });
   }
 

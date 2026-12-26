@@ -16,10 +16,16 @@ export enum ShockwaveColossusAnimations {
   Death = 3,
 }
 
+// The packet starts at the centre of a 3x3 NPC. The SDK measures
+// from its nearest occupied tile, one tile closer to the target.
+export function shockwaveEndCycle(distance: number) {
+  return 76 + 8 * (distance + 1);
+}
+
 class ShockwaveWeapon extends MagicWeapon {
   override calculateHitDelay(distance: number) {
-    // as observed by testing a each range, +1 because it gets decremented immediately after.
-    return Math.floor((2 * distance + 4) / 7) + 2 + 1;
+    // Damage lands on the tick containing the impact, plus the immediate queue step.
+    return 1 + Math.floor(shockwaveEndCycle(distance) / 30);
   }
 }
 
@@ -41,7 +47,7 @@ export class ShockwaveColossus extends Mob {
           spotAnim: {
             id: COLOSSEUM_ASSETS.spotAnims.shockwaveColossusProjectile.id
           },
-          startCycleOffset: 60,
+          startCycleOffset: 50,
         },
       }),
     };

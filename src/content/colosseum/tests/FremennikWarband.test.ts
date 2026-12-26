@@ -55,7 +55,7 @@ describe("Fremennik warband", () => {
     region = new TestRegion(40, 40);
     world = new World();
     region.world = world;
-    (region as TestRegion & { getWaveTick: () => number }).getWaveTick = () => world.globalTickCounter;
+    (region as TestRegion & { getWaveTick: () => number }).getWaveTick = () => world.globalTickCounter - 1;
     world.addRegion(region);
     target = new OneTileTarget(region, { x: 20, y: 20 }, {});
     target.freeze(Number.MAX_SAFE_INTEGER);

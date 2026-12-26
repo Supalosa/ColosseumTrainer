@@ -5,7 +5,9 @@ import { SeekingDragonArrows } from '../../../../osrs-sdk/src/content/equipment/
 import { NecklaceOfRupture } from '../../../../osrs-sdk/src/content/equipment/NecklaceOfRupture'
 import { VenatorBow } from '../../../../osrs-sdk/src/content/weapons/VenatorBow'
 import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
+import { Obligator } from './obligator'
 import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
+import { parryClick } from './sol'
 import { Equipment } from '../../../../osrs-sdk/src/sdk/Equipment'
 import { Shark } from '../../../../osrs-sdk/src/content/items/Shark'
 import { TorvaFullhelm } from '../../../../osrs-sdk/src/content/equipment/TorvaFullhelm'
@@ -35,6 +37,7 @@ export function desktopLoadout(player:Player) {
     gloves:new FerociousGloves(), feet:new AvernicTreadsMax(), ring:new UltorRing(), ammo:new DragonArrows()
   }
   player.inventory.splice(4,4,new TwistedBow(),new DragonDefender(),new AmuletOfFury(),new BladeOfSaeldor())
+  player.inventory[27] = new Obligator()
   player.equipmentChanged()
 }
 
@@ -57,13 +60,16 @@ export function itemId(item:Item|null|undefined):number {
 const slots = ['helmet','cape','necklace','weapon','chest','offhand',null,
   'legs',null,'gloves','feet',null,'ring','ammo'] as const
 
-// The run's Piety sound (12645) is absent from cache 2671. Use the
-// corresponding legacy effect already selected by the SDK for this cache.
+// Cache 2807 includes the Zeal effect from the recorded run.
 const prayerSounds:Record<number,number> = {
-  16:2678,21:2675,22:2677,23:2676,25:2680,33:2685,35:CACHE_ASSETS.sounds.piety.id,36:2670
+  16:2678,21:2675,22:2677,23:2676,25:2680,33:2685,35:12645,36:2670
 }
 
-type Action = {quick?:boolean, special?:boolean, run?:boolean, prayer?:number, eat?:number, equip?:number, unequip?:number, item?:number}
+type Action = {
+  quick?:boolean, special?:boolean, run?:boolean, prayer?:number,
+  eat?:number, equip?:number, unequip?:number, item?:number,
+  drag?:number, to?:number, other?:number
+}
 export function desktopAction(player:Player, data:Action) {
   const weapon = player.equipment.weapon
   if (data.quick === true && player.currentStats.prayer > 0) {
@@ -71,7 +77,7 @@ export function desktopAction(player:Player, data:Action) {
     state.quick = !state.quick
     for (const prayer of player.prayerController.prayers) {
       if (!state.quick) prayer.deactivate()
-      else if (prayer.name === 'Protect from Range' || prayer.name === 'Piety') prayer.activate(player)
+      else if (prayer.name === 'Protect from Range' || prayer.name === 'Zeal') prayer.activate(player)
     }
     if (state.quick) { sound(prayerSounds[22]); sound(prayerSounds[35]) }
     else sound(2663)
@@ -88,6 +94,12 @@ export function desktopAction(player:Player, data:Action) {
       if (!prayer.nextActiveState) sound(2663)
       else if (prayerSounds[data.prayer]) sound(prayerSounds[data.prayer])
     }
+  } else if (Number.isInteger(data.drag)) {
+    const from = data.drag, to = data.to
+    if (!Number.isInteger(to) || from < 0 || from >= 28 || to < 0 || to >= 28 || from === to) return
+    // Reject stale drags after a switch, drink or another queued swap.
+    if (player.inventory[from] && itemId(player.inventory[from]) === data.item &&
+        itemId(player.inventory[to]) === data.other) player.swapItemPositions(from,to)
   } else if (Number.isInteger(data.eat)) {
     const food = player.inventory[data.eat]
     if (food instanceof Shark || (food instanceof Potion && itemId(food) === data.item))
@@ -99,7 +111,7 @@ export function desktopAction(player:Player, data:Action) {
   } else if (Number.isInteger(data.unequip)) {
     const slot = slots[data.unequip]
     const gear = slot && player.equipment[slot]
-    if (gear && itemId(gear) === data.item) gear.unequip(player)
+    if (gear && itemId(gear) === data.item && !parryClick(gear.type)) gear.unequip(player)
   }
   if (player.equipment.weapon !== weapon) player.useSpecialAttack = false
 }
@@ -118,7 +130,7 @@ function appearance(overhead:number, equipment:number[],player:Player) {
     item ? short(2048+item) : kit[i] === null ? [0] : short(256+kit[i]))
   const weapon = player.equipment.weapon
   const pose = (index:number, fallback:number) => SEMANTIC_POSE_MAP[index as keyof typeof SEMANTIC_POSE_MAP]?.id ?? fallback
-  const sequences = [pose(weapon?.idleAnimationId,animation.idle.id),823,
+  const sequences = weapon instanceof Obligator ? Obligator.poses : [pose(weapon?.idleAnimationId,animation.idle.id),823,
     pose(weapon?.walkAnimationId,animation.walk.id),pose(weapon?.walkBackAnimationId,animation.walkBack.id),
     pose(weapon?.strafeLeftAnimationId,animation.strafeLeft.id),pose(weapon?.strafeRightAnimationId,animation.strafeRight.id),
     pose(weapon?.runAnimationId,animation.run.id)]
@@ -152,7 +164,7 @@ const prayers = [
   [24,'Retribution'], [25,'Redemption'], [26,'Smite'],
   [27,'Sharp Eye'], [30,'Mystic Will'], [28,'Hawk Eye'], [31,'Mystic Lore'],
   [29,'Eagle Eye'], [32,'Mystic Might'], [33,'Rigour'], [34,'Chivalry'],
-  [35,'Piety'], [36,'Augury'], [37,'Preserve']
+  [35,'Zeal'], [36,'Augury'], [37,'Preserve']
 ] as const
 
 let previousOverhead:number|undefined
@@ -165,58 +177,64 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
     if (bit >= 0) flags |= 1 << bit
   }
   if (!flags) timers(player).quick = false
+  // Slot 26 remains in the quick-prayer selection, but only Piety uses
+  // varp 83 bit 26. Zeal is sent in the effects trailer for varbit 16577.
+  flags &= ~(1 << 26)
   body.set([flags >> 16, flags >> 24, flags, flags >> 8], 16)
   const overhead = [14,13,12,15,17,16].findIndex(bit => flags & 1 << bit)
   const equipment = slots.map(slot => slot ? itemId(player.equipment[slot]) : 0)
-  const movedTwo = (body[112] & 0x30) === 0x20
+  // Two cardinal steps around a blocked corner have a one-tile diagonal
+  // displacement. Run traversal makes the client route via the open tile.
+  const movedTwo = !reset && player.visualPath.length === 2
+  player.visualPath.length = 0
   let mask = 0
   const blocks:number[] = []
-  const target = targetIndex(player)
-  if (target !== previousTarget) {
-    mask |= 0x20
-    blocks.push(...(target === -1 ? [104] : [128,1,...short(target),0]))
-    previousTarget = target
+  if (overhead !== previousOverhead || equipment.some((item,i) => item !== previousEquipment[i])) {
+    const model = appearance(overhead,equipment,player)
+    mask |= 1
+    blocks.push(model.length, ...model.reverse().map(value => value+128))
   }
   const damage = hits(player)
   if (damage.length || reset) {
-    mask |= 0x80000
-    blocks.push(1,0,0,0,128-Math.min(30,Math.ceil(player.currentStats.hitpoint*30/player.stats.hitpoint)))
-  }
-  if (overhead !== previousOverhead || equipment.some((item,i) => item !== previousEquipment[i])) {
-    const model = appearance(overhead,equipment,player)
-    mask |= 2
-    blocks.push(-model.length, ...model.reverse())
-  }
-  if (movedTwo) {
-    // Revision 241 has a separate speed override for this step (mask
-    // 0x4000). The client reads a byte minus 128, and speed 2 is RUN.
-    mask |= 0x4000
-    blocks.push(128+2)
+    mask |= 0x20000
+    blocks.push(127,0,0,0,Math.min(30,Math.ceil(player.currentStats.hitpoint*30/player.stats.hitpoint)))
   }
   if (damage.length) {
-    mask |= 0x20000
-    blocks.push(damage.length)
+    mask |= 0x10000
+    blocks.push(128-damage.length)
     for (const hit of damage) blocks.push(hit ? 16 : 12, ...smart(hit),0,4)
   }
-  const pose = takeAnimation(player) as keyof typeof SEMANTIC_POSE_MAP
-  const sequence = ate ? animation.eat.id : SEMANTIC_POSE_MAP[pose]?.id ?? -1
+  if (movedTwo) {
+    mask |= 0x1000
+    blocks.push(128+2)
+  }
+  const target = targetIndex(player)
+  if (reset || target !== previousTarget) {
+    mask |= 128
+    blocks.push(...(target === -1 ? [24] : [0,1,...short(target),0]))
+    previousTarget = target
+  }
+  const pose = takeAnimation(player)
+  const sequence = ate ? animation.eat.id
+    : pose === Obligator.thrust ? Obligator.thrust
+    : SEMANTIC_POSE_MAP[pose as keyof typeof SEMANTIC_POSE_MAP]?.id ?? -1
   if (sequence >= 0 || reset) {
-    mask |= 64
-    blocks.push(sequence >> 8, sequence + 128, 128)
+    mask |= 32
+    blocks.push(...short(sequence), 0)
   }
   if (mask) {
     body[112] = body[112] === 0 ? 0xc0 : body[112] | 0x40
     if (mask > 0xffff) {
-      mask |= 0x2000
+      mask |= 0x400
       blocks.unshift(mask >> 16)
     }
     if (mask > 0xff) {
-      mask |= 0x80
+      mask |= 2
       blocks.unshift(mask >> 8)
     }
     blocks.unshift(mask)
   }
-  const extra = previousOverhead === undefined ? initialState() : []
+  const extra = previousOverhead === undefined && !reset ? initialState() : []
   previousOverhead = overhead
   previousEquipment = equipment
   // WorldSession slices these three packet bodies from the final 58 bytes

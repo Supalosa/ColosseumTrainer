@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://repo.runelite.net/plugins/ https://cjrtnc.leaningtech.com blob: data:">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=1060">
 <link rel="icon" href="data:,">
 <title>RuneLite · Offline</title>
 <link rel="stylesheet" href="./desktop/setup.css">
@@ -17,7 +17,7 @@ strong{color:#ffca61}#status{margin-right:auto}a{color:#ddd}#screen{position:rel
 #keybinds{font:inherit;font-weight:600;color:#ffca61;background:#333;border:1px solid #666;border-radius:4px;padding:4px 10px;cursor:pointer}
 #keybinds:hover{background:#454545;border-color:#ffca61}
 #loading{position:absolute;inset:40px 0 0;display:grid;align-content:center;justify-items:center;
-  gap:16px;z-index:10000;background:#181818}
+  gap:16px;z-index:10000;background:#181818;text-align:center;overflow-wrap:anywhere;padding:0 16px}
 #retry{cursor:pointer;color:#ffca61;background:#333;border:1px solid #666;border-radius:4px;padding:6px 14px}
 progress{accent-color:#de921b;width:300px}
 header:has(#zone-mode:not([hidden])) #assets{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -262,19 +262,21 @@ try {
   let preferences
   const choices=setup({titleOnly,skip:params.get('setup')==='skip',mode:gpuOnly?'none':combat?'combat':lite?'lite':'full'})
   // A blocking CDN script would prevent even the retry handler from running.
-  report('Loading CheerpJ from cjrtnc.leaningtech.com…')
+  report('Loading CheerpJ…')
   const runtime=new Promise((resolve,reject)=>{
     const script=document.createElement('script')
     script.src='https://cjrtnc.leaningtech.com/5.1/loader.js'
     script.onload=()=>resolve()
-    script.onerror=()=>reject(Error('Could not download the CheerpJ runtime from cjrtnc.leaningtech.com.'))
+    script.onerror=()=>reject(Error('Could not download the CheerpJ runtime from '+script.src))
     document.head.append(script)
   })
   const inbox=[]
   let failure, running=false, lastTiming, pageTiming
   let worldReady, receiveFrame
   if(!titleOnly) {
-    worker=new Worker(freeRoam?'server.js?desktop':'server.js?desktop&waves')
+    const flare=params.get('solarFlare')
+    const extra=flare==='1'||flare==='2' ? '&solarFlare='+flare : ''
+    worker=new Worker(freeRoam?'server.js?desktop':'server.js?desktop&waves'+extra)
     worldReady=new Promise((resolve,reject)=>{
       worker.onerror=e=>{
         failure=new Error(e.message || 'Local server unavailable')

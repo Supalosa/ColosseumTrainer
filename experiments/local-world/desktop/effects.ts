@@ -2,6 +2,7 @@ import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 import {Piety} from '../../../../osrs-sdk/src/content/prayers/Piety'
 import {RapidHeal} from '../../../../osrs-sdk/src/content/prayers/RapidHeal'
 import {Potion} from '../../../../osrs-sdk/src/sdk/gear/Potion'
+import {COLOSSEUM_ASSETS} from '../../../src/assets'
 import {sounds, sound} from '../headless'
 
 // State belongs to one player, so retries discard cooldowns and pending effects.
@@ -97,7 +98,16 @@ export function advanceTimers(player:Player) {
 // Variable sound records (ID and client-cycle delay), then a fixed 14-byte trailer.
 export function effects(player:Player,spot:number) {
   const state = timers(player)
-  const words = sounds.splice(0,2*50)
+  // The SDK dispatches the shriek two ticks later. Schedule both synths
+  // on the original pool tick so they share the client's animation clock.
+  const words:number[] = []
+  for (let i=0; i<sounds.length && words.length<100; i+=2) {
+    const id = sounds[i]
+    if (id === COLOSSEUM_ASSETS.sounds.solPoolSpawn.id) {
+      words.push(id,30)
+      if (words.length<100) words.push(10046,90)
+    } else if (id !== COLOSSEUM_ASSETS.sounds.solPoolShriek.id) words.push(id,sounds[i+1])
+  }
   sounds.length = 0
   // Upgraded prayers have a separate client varp from the base prayer book.
   const zeal = Boolean(player.prayerController.isPrayerActiveByName('Zeal'))

@@ -1,5 +1,37 @@
 # Fortis Colosseum in the Java client
 
+## Static browser package for Cloudflare Pages
+
+From the repository root, use the same local SDK, RuneLite JARs, Java
+toolchain and OpenRS2 cache as the browser build below. Build locally
+before uploading the finished directory.
+
+```sh
+npm run build:runelite
+npm run package:runelite
+python3 -m http.server 8130 --bind 127.0.0.1 --directory dist-runelite
+```
+
+Open [setup](http://127.0.0.1:8130/) or [skip setup](http://127.0.0.1:8130/?setup=skip).
+With Playwright and Chromium available, run the cold start and reload test
+from the repository root in another terminal. Set `PLAYWRIGHT_MODULE` to
+the path to Playwright if it is installed outside the project.
+
+```sh
+node experiments/local-world/desktop/check-startup.cjs --static
+node experiments/local-world/desktop/check-startup.cjs --static --mobile
+```
+
+Publish only `dist-runelite/` at the site root. Packaging replaces this
+generated directory. It leaves `out/` intact for the local range server.
+The static manifest uses SHA-256 filenames for the 256 KiB pack pages
+and up to 16 MiB per seed part. The browser assembles and verifies the
+seed when its persisted version changes. The graphics libraries load
+through CheerpJ’s `/str` mount alongside the JARs, so the site does not
+need HTTP byte ranges. Pages applies the cache and
+worker headers in `_headers`. The simulation runs in a browser Web Worker.
+CheerpJ still loads from its CDN, so the browser needs access to that host.
+
 ## Native JVM launcher
 
 For a double-clickable Windows build, run `bash native/package-windows.sh`
@@ -86,6 +118,13 @@ few minutes for the first load. The client enters Fortis automatically
 with a local player named Trainer. [Title screen](http://127.0.0.1:8128/desktop.html?title=1)
 opens the same client without a session. Both paths disable account login.
 
+For Codex Remote’s Computer preview, run `node serve.cjs --preview` and open
+[the mobile preview](http://localhost:8129/desktop.html?setup=skip).
+This skips setup and keeps the listener on loopback. The computer forwards
+CheerpJ 5.1 downloads, including Java byte ranges, so the phone only needs
+the preview connection for runtime files. Remove `?setup=skip` to configure
+the client. A configured `CHEERPJ_HOME` takes precedence over forwarding.
+
 The default page loads the full plugin set. It uses the
 [CheerpJ 5.1 WasmGC preview JIT](https://cheerpj.com/docs/reference/cheerpjInit#wasmgc)
 when the browser supports WebAssembly GC. The header identifies this mode.
@@ -141,6 +180,13 @@ Heredit’s spear and shield attacks, avoid sand pools and laser lines, and
 time Protect from Melee for the triple attack. During a grapple, click the
 item covering the body part Sol calls out in **Worn Equipment**. The click
 parries the grapple and keeps the item equipped.
+
+Solar Flare is off by default. Add [`?solarFlare=1`](http://127.0.0.1:8128/desktop.html?solarFlare=1)
+or [`?solarFlare=2`](http://127.0.0.1:8128/desktop.html?solarFlare=2)
+to practise either recorded tier across waves. This enables damage as well
+as the four moving NPCs. Set **Area Sounds** above zero for NPC hit sounds.
+See [revision 243 trace notes](TRACE-PARITY.md) for effect timing,
+Mantimayhem and the intermission interface.
 
 The worker uses the trainer's **Waves / Max gear** preset and starting
 boosts, with Ranged starting at 112. The last inventory row adds divine

@@ -44,7 +44,8 @@ for(let x=0;x<52;x++) for(let y=0;y<52;y++)
   if(!self.walkable(x-24,y-24)) region.addEntity(new InvisibleMovementBlocker(region,{x,y}))
 let {player} = region.initialiseRegion()
 
-const desktop = self.location?.search === '?desktop' || self.location?.search === '?desktop&waves'
+const params = new URLSearchParams(self.location?.search)
+const desktop = params.has('desktop')
 
 let waves:ReturnType<typeof createWaveRegion> | undefined
 const resume = self.nativeSession?.resume
@@ -52,6 +53,8 @@ let reset = false
 function prepareWave(number:number, south=false, aggressive=true) {
   sounds.length = 0
   waves = createWaveRegion(number,south,aggressive)
+  const flare = Number(params.get('solarFlare'))
+  if (flare===1 || flare===2) waves.solarFlare = flare
   waves.world = world
   world.regions[0] = waves
   player = waves.initialiseRegion().player
@@ -59,7 +62,7 @@ function prepareWave(number:number, south=false, aggressive=true) {
   watchAnimations(player)
   reset = true
 }
-if (self.location?.search === '?desktop&waves') {
+if (desktop && params.has('waves')) {
   prepareWave(resume?.wave ?? 10)
   reset = !!resume
   if (resume) for (const [skill,xp] of resume.xp) experience.set(skill,xp)

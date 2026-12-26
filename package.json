@@ -6,6 +6,8 @@
   "scripts": {
     "start": "npx webpack serve",
     "build": "webpack",
+    "build:runelite": "bash experiments/local-world/desktop/build.sh",
+    "package:runelite": "node experiments/local-world/desktop/package-static.cjs",
     "test": "jest",
     "assets": "osrs-sdk-assets build",
     "link:sdk": "npm --prefix ../osrs-sdk run build && npm link ../osrs-sdk ../osrs-sdk/packages/osrs-sdk-react ../osrs-sdk/packages/osrs-sdk-assets",

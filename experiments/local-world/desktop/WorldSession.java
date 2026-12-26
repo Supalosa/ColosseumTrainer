@@ -180,9 +180,9 @@ public final class WorldSession {
                 8432,range,16270,surge,4103,(flags >> 1) & 1,16577,(flags >> 2) & 1);
             GameInterfaces.changedVarp(game,this,300,effects.getChar(trailer+8)*10);
             GameInterfaces.changedVarp(game,this,301,flags & 1);
-            ProjectilePackets.send(this,game,snapshot,graphics,projectiles);
+            ProjectilePackets.send(this,game,npcs,snapshot,graphics,projectiles);
             if (controls != null) controls.update(wave,phase,timer);
-            if (wave == 12 && count == 1 && "active".equals(phase)) {
+            if (wave == 12 && count > 0 && effects.getChar(offset+2) == 12821 && "active".equals(phase)) {
                 sol.update(game,ByteBuffer.wrap(snapshot,footer-solBytes,solBytes-2).slice(),effects.getChar(offset));
                 if (controls != null) controls.bossHealth(effects.getChar(offset+10));
             } else sol.clear();

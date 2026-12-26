@@ -1,3 +1,5 @@
+import { SolarFlareOrb } from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
+import { Trainer } from '../headless'
 import { Obligator } from './obligator'
 import { EquipmentControls } from './sol'
 import { TimedPotion } from './effects'
@@ -38,6 +40,21 @@ class DesktopWavesRegion extends WavesRegion {
     this.setSelectedWave(wave)
     colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
     this.requestWaveStart()
+  }
+
+  solarFlare = 0
+
+  override postTick() {
+    super.postTick()
+    const spawnTick = this.getSelectedWave() === 12 ? 3 : 0
+    if (!this.solarFlare || this.phase !== 'active' || this.getWaveTick() !== spawnTick) return
+    Trainer.player = this.players[0]
+    for (const [x,y,corner] of [[21,20,2],[28,20,3],[21,27,1],[28,27,0]]) {
+      const orb = new SolarFlareOrb(this,{x,y},this.solarFlare,corner)
+      // The first movement packet follows the spawn on the next tick.
+      orb.moveTick = orb.waitTicks = 0
+      this.addEntity(orb)
+    }
   }
 
   override midTick() {

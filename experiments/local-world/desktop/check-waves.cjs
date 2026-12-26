@@ -333,6 +333,7 @@ for (const roll of [0.31,0.79]) {
   const arena = require('./worker-harness.cjs')('?desktop&waves')
   arena.math.random = () => roll
   arena.send({wave:9,south:true,aggressive:true})
+  const previousCharges = new Map()
   const order = roll < 0.5 ? [2683,2681,2685] : [2681,2683,2685]
   for (let tick = -5; tick <= 19; tick++) {
     const frame = arena.step()
@@ -346,8 +347,33 @@ for (const roll of [0.31,0.79]) {
       assert.deepEqual(mob.orbs,expected)
       const shots = frame.shots.filter(shot=>shot.source===mob.index)
       assert.deepEqual(shots.map(shot=>shot.id),tick>=launch && tick<launch+3 ? [order[tick-launch]] : [])
+      // Java resolves each projectile against its own shooter's prior slots.
+      for (const shot of shots)
+        assert.equal(previousCharges.get(shot.source).indexOf(shot.id),tick-launch)
+      previousCharges.set(mob.index,mob.orbs)
     }
   }
+}
+
+// Solar Flare is opt-in. Sol's four flares arrive three ticks after
+// landing, crawl once every two ticks, and pause at corners only on tier I.
+for (const tier of [1,2]) {
+  const arena = require('./worker-harness.cjs')('?desktop&waves&solarFlare='+tier)
+  arena.math.random = () => .1
+  arena.send({wave:12})
+  const frames = Array.from({length:23},()=>arena.step()).slice(5)
+  assert.equal(frames[2].mobs.length,1)
+  assert.deepEqual(frames[3].mobs.slice(1).map(m=>[m.id,m.x,m.y]),[
+    [12826,1823,3108],[12826,1826,3108],[12826,1823,3105],[12826,1826,3105]])
+  assert.deepEqual(frames.slice(3,7).map(f=>f.mobs[1].x),[1823,1822,1822,1821])
+  assert.equal(frames[12].mobs[1].y,tier===1 ? 3108 : 3109)
+  assert.equal(frames[14].mobs[0].animation,10885)
+  assert.deepEqual(frames.slice(14,18).map(f=>f.ground.length>0),[false,false,false,true])
+  assert(frames[17].ground.length>100)
+  assert.equal(arena.step({wave:1,setup:true}).mobs.length,0)
+  arena.send({wave:1})
+  const wave = Array.from({length:6},()=>arena.step()).pop()
+  assert.equal(wave.mobs.filter(m=>m.id===12826).length,4)
 }
 
 // Sol enters alone, even if a regular wave's formation controls were set.
@@ -365,9 +391,15 @@ for (let t=1; t<=9; t++) {
     assert.match(state.message,/footwork/)
     assert(state.mobs[0].hp<1500)
   }
-  if (t===8) {
+  if (t===9) {
     assert(state.ground.length>0)
-    assert(state.ground.every(([id,x,y])=>id===2669 && x>1817 && x<1832 && y>3099 && y<3114))
+    assert.deepEqual(new Set(state.ground.map(([id])=>id)),new Set([2669,2670,2671]))
+    const boss = state.mobs[0]
+    for (const [,x,y,delay,height] of state.ground) {
+      assert(x>1817 && x<1832 && y>3099 && y<3114)
+      const radius = Math.max(Math.abs(x-boss.x-2),Math.abs(y-boss.y-2))
+      assert.deepEqual([delay,height],[2*radius,0])
+    }
   } else assert.equal(state.ground.length,0)
   assert.equal(state.hp,t===9 ? 64 : 99)
 }
@@ -379,10 +411,13 @@ assert.equal(state.lasers.length,1)
 const firstCrystal = state.lasers[0]
 state = step()
 assert(state.ground.some(([id,x,y])=>id===2698 && x===1825 && y===3107))
-assert(state.sounds.some(([id])=>id===8053))
+assert(state.ground.filter(([id])=>id===2698).every(([,,,delay,z])=>delay===30 && z===0))
+assert.deepEqual(state.sounds,[[8053,30],[10046,90]])
 const beforePool = state.hp
 assert.equal(step().hp,beforePool)
-assert(step().hp<beforePool)
+const poolDamage = step()
+assert(poolDamage.hp<beforePool)
+assert(!poolDamage.sounds.some(([id])=>id===8093))
 step()
 assert.notDeepEqual(step().lasers[0],firstCrystal)
 for (let t=0; t<40 && state.phase===2; t++) state = step()

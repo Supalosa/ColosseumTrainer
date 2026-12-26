@@ -27,7 +27,7 @@ async function matches(data,hash) {
 export async function openAssets() {
   const response = await fetch('/desktop/assets.json',{cache:'no-cache'})
   if (!response.ok) throw Error('Missing asset manifest. Run bash desktop/build.sh')
-  const {files,pageSize,size,pages,seed,preload={pages:[],groups:[]}} = await response.json()
+  const {files,pageSize,size,pages,seed,chunks,preload={pages:[],groups:[]}} = await response.json()
   const stats = {reused:0, fetched:0, hits:0, misses:0}
   let cache
   function disable(err) {
@@ -133,6 +133,7 @@ export async function openAssets() {
 
   async function loadPage(index) {
     if (!Number.isInteger(index) || !pages[index]) throw Error('Invalid pack page '+index)
+    if (chunks) return new Int8Array(await load('cache/pages/'+pages[index]+'.bin',pages[index]))
     const start = index*pageSize
     const end = Math.min(start+pageSize,size)-1
     return new Int8Array(await load('desktop/cache.pack',pages[index],'bytes='+start+'-'+end))
@@ -141,9 +142,25 @@ export async function openAssets() {
   // The client keeps this store under CheerpJ's persistent /files/ mount.
   // Fetch it only when Java reports a missing or changed seed.
   async function readSeed() {
-    const response = await fetch('/desktop/cache.seed',{cache:'no-store'})
-    if (!response.ok) throw Error('Missing cache.seed')
-    const data = await response.arrayBuffer()
+    let data
+    if (chunks) {
+      // Keep only one extra part in memory alongside the assembled seed.
+      const bytes = new Uint8Array(chunks.seedSize)
+      let offset = 0
+      for (const hash of chunks.seedParts) {
+        const response = await fetch('/cache/seed/'+hash+'.bin')
+        if (!response.ok) throw Error('Missing seed part '+hash)
+        const part = new Uint8Array(await response.arrayBuffer())
+        bytes.set(part,offset)
+        offset += part.length
+      }
+      if (offset !== bytes.length) throw Error('Incomplete cache.seed')
+      data = bytes.buffer
+    } else {
+      const response = await fetch('/desktop/cache.seed',{cache:'no-store'})
+      if (!response.ok) throw Error('Missing cache.seed')
+      data = await response.arrayBuffer()
+    }
     if (!await matches(data,seed)) throw Error('Invalid cache.seed')
     stats.fetched += data.byteLength
     stats.misses++

@@ -20,6 +20,7 @@ final class NpcPackets {
 
         final boolean facing;
         final int[] orbs = new int[3];
+        int[] previousOrbs;
 
         Npc(ByteBuffer frame) {
             index = frame.getChar();
@@ -45,6 +46,11 @@ final class NpcPackets {
         var added = new LinkedHashMap<Integer, Npc>();
         for (int i = 0; i < count; i++) {
             Npc npc = new Npc(input);
+            // The SDK clears the fired slot on the launch tick. Keep just
+            // the prior charge array for this actor's outgoing projectiles.
+            Npc previous = visible.get(npc.index);
+            if (npc.type == MANTICORE && previous != null && previous.type == MANTICORE)
+                npc.previousOrbs = previous.orbs;
             if (npc.index == NONE || added.put(npc.index, npc) != null)
                 throw new IllegalArgumentException("Invalid NPC slot " + npc.index);
         }
@@ -77,7 +83,8 @@ final class NpcPackets {
                 bits.put(3, direction(sx, sy));
                 bits.put(3, direction(dx - sx, dy - sy));
             } else {
-                bits.put(3, 5); // one walk step
+                if (npc.type == 12826) bits.put(4, 12); // Solar Flare crawls two ticks per tile
+                else bits.put(3, 5); // one walk step
                 bits.put(3, direction(sx, sy));
             }
             bits.put(1, update ? 1 : 0);
@@ -115,6 +122,13 @@ final class NpcPackets {
         for (Npc npc : next.values()) {
             var actor = game.getTopLevelWorldView().npcs().byIndex(npc.index);
             if (actor == null) continue;
+            // Revision 243 SOUND_AREA, one per damaged actor, including
+            // lethal hits. A Scythe swing can have several hits on one NPC.
+            int sound = hitSound(npc.type, npc.hits);
+            if (sound != 0) {
+                var view = game.getTopLevelWorldView();
+                game.playSoundEffect(sound,npc.x-view.getBaseX(),npc.y-view.getBaseY(),10,0);
+            }
             // NPC_INFO cast graphics. Delays and heights are client cycles and model units.
             if (npc.type == 12821 && (npc.animation == 10886 || npc.animation == 10887))
                 actor.createSpotAnim(0,npc.animation == 10886 ? 2667 : 2668,0,0);
@@ -126,7 +140,7 @@ final class NpcPackets {
                 int id = npc.orbs[slot];
                 var current = actor.getSpotAnims().get(slot);
                 if ((current == null ? NONE : current.getId()) == id) continue;
-                int height = ORB_HEIGHT + ORB_STEP*slot;
+                int height = orbHeight(slot);
                 var graphic = ByteBuffer.allocate(9);
                 graphic.putShort(Short.reverseBytes((short)(npc.index ^ 128))).putInt(height << 16)
                     .putShort((short)id).put((byte)(128-slot));
@@ -134,6 +148,37 @@ final class NpcPackets {
             }
         }
         visible = next;
+    }
+
+    static int orbHeight(int slot) {
+        return ORB_HEIGHT + ORB_STEP*slot;
+    }
+
+    int launchSlot(int index, int graphic) {
+        Npc npc = visible.get(index);
+        return orbSlot(npc == null ? null : npc.previousOrbs, graphic);
+    }
+
+    static int orbSlot(int[] charges, int graphic) {
+        if (charges != null) {
+            for (int slot=0; slot<charges.length; slot++)
+                if (charges[slot] == graphic) return slot;
+        }
+        // A session joining mid-volley can lack the prior charge snapshot.
+        return 0;
+    }
+
+    static int hitSound(int type, int[] hits) {
+        for (int hit : hits) {
+            if (hit == NONE || hit <= 0) continue;
+            switch (type) {
+                case 12810: case 12811: case 12814: case 12815: case 12816: return 641;
+                case 12817: return 8225;
+                case 12818: return 728;
+                default: return 0;
+            }
+        }
+        return 0;
     }
 
     // Each charge sequence lasts 20 frames (60 client cycles), shorter

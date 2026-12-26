@@ -16,7 +16,7 @@ const options = {
     // Use the same SDK source for trainer and server, excluding the UI,
     // scene renderer from the simulation.
     build.onResolve({filter:/^osrs-sdk$|^\.\/ColosseumRegion$/},()=>({path:path.resolve('desktop/waves-headless.ts')}))
-    build.onResolve({filter:/(ColosseumScene|LaserOrbModel|SandPoolModel)$/},()=>({path:path.resolve('headless.ts')}))
+    build.onResolve({filter:/(ColosseumScene|LaserOrbModel|SandPoolModel|SolarFlareModel)$/},()=>({path:path.resolve('headless.ts')}))
     build.onResolve({filter:/\/(TileMarkerModel|BasicModel|CanvasSpriteModel|CacheRenderInstancedModel)$/},()=>({path:path.resolve('headless.ts')}))
     build.onResolve({filter:/\/(Input|Viewport|Trainer|ControlPanelController|XpDropController|MapController|ImageLoader|SoundCache|Button|Assets|CacheRenderModel|GLTFModel|EmptyModel)$/},()=>({path:path.resolve('headless.ts')}))
     build.onResolve({filter:/^\.\.\/content$/},()=>({path:sdk+'/src/content/TileMarker.ts'}))

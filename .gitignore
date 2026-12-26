@@ -109,3 +109,5 @@ typings/
 .cache-render/
 /public/osrs-assets/
 .osrs-assets-config-*.mjs
+
+/dist-runelite/

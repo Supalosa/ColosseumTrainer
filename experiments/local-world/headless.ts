@@ -2,7 +2,7 @@ export const InputController = {controller:{onWorldTick(){}}}
 export const ControlPanelController = {controller:{onWorldTick(){}}}
 export const XpDropController = {controller:{tick(){},registerXpDrop(){}}}
 export const Viewport = {viewport:{tick(){},components:{push(){}}}}
-export const Trainer = {}
+export const Trainer = {} as {player:import("../../../osrs-sdk/src/sdk/Player").Player}
 export const ImageLoader = {createImage(){return null}}
 export const sounds:number[] = []
 export function sound(id:number,delay=0) { sounds.push(id,delay) }
@@ -37,3 +37,4 @@ export class CacheRenderInstancedModel {}
 export class ColosseumScene {}
 export class LaserOrbModel {}
 export class SandPoolModel {}
+export class SolarFlareModel {}

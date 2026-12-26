@@ -5,11 +5,11 @@ import net.runelite.api.Client;
 /** Queue the models and movement sequences needed when the wave spawns. */
 final class WavePreload {
     // Trainer NPC definitions in src/assets.ts.
-    private static final int[] TYPES = {12810,12811,12812,12814,12815,12816,12817,12818,12819,12821};
+    private static final int[] TYPES = {12810,12811,12812,12814,12815,12816,12817,12818,12819,12821,12826};
     // Movement, entrance and attack sequences used by the wave actors.
     private static final int[] POSES = {808,819, 813,1205, 10840,10842, 10863,10864,
         10889,10879, 10902,10881,
-        7508,10799,10812,10830,10907,10908,10874,10878,10877,10883,10884,10885,10886,10887,10888,
+        7508,10799,10812,10817,10830,10831,10832,10907,10908,10874,10878,10877,10883,10884,10885,10886,10887,10888,
         10861,10862,10845,10868,10869, 10329,10327,10328};
     private final Set<Integer> pending = new HashSet<>();
     private final Set<Integer> poses = new HashSet<>();
@@ -36,6 +36,7 @@ final class WavePreload {
             // Inner arena guards and crystals.
             pending.add(50963);
             pending.add(50964);
+            pending.add(51240); // Molten Sand
             pending.add(51243);
             pending.add(52613); // spear and shield dust
             pending.add(51244); // triple attack

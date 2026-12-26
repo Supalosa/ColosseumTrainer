@@ -6,7 +6,7 @@ final class ProjectilePackets {
     static final int RECORD_SIZE = 20;
     private ProjectilePackets() {}
 
-    static void send(WorldSession session, client game, byte[] frame, int offset, int count) {
+    static void send(WorldSession session, client game, NpcPackets npcs, byte[] frame, int offset, int count) {
         if (count == 0) return;
         var input = ByteBuffer.wrap(frame, offset, count * RECORD_SIZE);
         var view = game.getTopLevelWorldView();
@@ -50,8 +50,9 @@ final class ProjectilePackets {
                 case 2291: launch=156; impact=146; slope=255; progress=11; break;
                 case 2007: launch=127; impact=127; slope=127; progress=0; break;
                 case 2681: case 2683: case 2685:
-                    launch=300+(id-2681)*50; impact=50; slope=127;
-                    progress=launch==300 ? 50 : 0;
+                    int slot = npcs.launchSlot(from,id);
+                    launch=NpcPackets.orbHeight(slot); impact=50; slope=127;
+                    progress=slot==0 ? 50 : 0;
                     break;
             }
             var packet = ByteBuffer.allocate(27);

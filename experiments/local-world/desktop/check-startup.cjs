@@ -6,9 +6,17 @@ const assert = require('node:assert/strict')
 async function main() {
   const browser = await chromium.launch({channel:process.env.CHROME_CHANNEL,args:['--enable-unsafe-swiftshader']})
   try {
-    const page = await browser.newPage()
-    const origin = 'http://127.0.0.1:8128'
-    const url = new URL('/desktop.html?setup=skip',origin)
+    const page = await browser.newPage(process.argv.includes('--mobile')
+      ? {isMobile:true,hasTouch:true,viewport:{width:390,height:780}} : {})
+    if (process.argv.includes('--verbose')) {
+      page.on('console',m=>console.log(m.text().slice(0,500)))
+      page.on('requestfailed',r=>console.log(r.url(),r.failure()))
+    }
+    const packaged = process.argv.includes('--static')
+    const origin = packaged ? 'http://127.0.0.1:8130' : 'http://127.0.0.1:8128'
+    const url = new URL(packaged ? '/?setup=skip' : '/desktop.html?setup=skip',origin)
+    const packPath = packaged ? '/cache/pages/' : '/desktop/cache.pack'
+    const seedPath = packaged ? '/cache/seed/' : '/desktop/cache.seed'
     if (process.argv.includes('--js')) url.searchParams.set('wasmGC','0')
     if (process.argv.includes('--wasmgc')) url.searchParams.set('wasmGC','1')
     const mode = process.argv.find(arg=>arg.startsWith('--plugins='))?.slice(10)
@@ -24,11 +32,14 @@ async function main() {
         if (url.origin !== 'https://cjrtnc.leaningtech.com') unexpected.push(req.url())
         return
       }
-      if (!/\.jar$|\/cache\.(idx|pack|seed)$/.test(url.pathname)) return
+      if (packaged && (req.headers().range || /cache\.(pack|seed)$/.test(url.pathname)))
+        unexpected.push(req.url())
+      if (!/\.jar$|\/cache\.(idx|pack|seed)$|^\/cache\//.test(url.pathname)
+          && !(packaged && url.pathname.endsWith('.so'))) return
       const key = url.pathname+' '+(req.headers().range || '')
-      if (!warm && url.pathname==='/desktop/cache.pack') {
-        const start = Number(req.headers().range.match(/^bytes=(\d+)-/)[1])
-        startupPages.push(start)
+      if (!warm && url.pathname.startsWith(packPath)) {
+        startupPages.push(packaged ? url.pathname.slice(packPath.length,-4)
+          : Number(req.headers().range.match(/^bytes=(\d+)-/)[1]))
         assert(!seen.has(key),'Duplicate page during startup: '+key)
       }
       // New parts of the world can still cause first-time pack reads.
@@ -61,22 +72,27 @@ async function main() {
     const cold = await start()
     assert(cold.fetched>0 && cold.hits===0)
     const manifest = await page.evaluate(()=>fetch('/desktop/assets.json').then(r=>r.json()))
+    const indices = startupPages.map(start=>packaged ? manifest.pages.indexOf(start) : start/manifest.pageSize)
+    if (packaged) {
+      assert(indices.every(i=>i>=0))
+      for (const hash of manifest.chunks.seedParts) assert(seen.has(seedPath+hash+'.bin '))
+    }
     if (process.argv.includes('--pages')) {
       console.log('Index',manifest.files['desktop/cache.idx'],'page size',manifest.pageSize)
-      console.log('Pages',startupPages.map(start=>start/manifest.pageSize).join(','))
+      console.log('Pages',indices.join(','))
     }
     const total=manifest.preload.pages.length
     assert.deepEqual(cold.preload,{done:total,total,failed:0})
     if (total) {
-      const fetched=new Set(startupPages.map(start=>start/manifest.pageSize))
+      const fetched=new Set(indices)
       for(const page of manifest.preload.pages) assert(fetched.has(page),'Missing preload page '+page)
       const requests = [...seen]
-      const seed = requests.findIndex(key=>key.startsWith('/desktop/cache.seed '))
-      const pack = requests.findIndex(key=>key.startsWith('/desktop/cache.pack '))
+      const seed = requests.findIndex(key=>key.startsWith(seedPath))
+      const pack = requests.findIndex(key=>key.startsWith(packPath))
       assert(pack>=0 && pack<seed,'Expected page warmup before Java requested the seed')
     }
-    for (const file of ['/desktop/client-1.13.10.jar','/desktop/injected-client-1.13.10.jar','/desktop/cache.seed','/desktop/cache.pack'])
-      assert([...seen].some(key=>key.startsWith(file+' ')), 'Missing '+file)
+    for (const file of ['/desktop/client-1.13.10.jar','/desktop/injected-client-1.13.10.jar',seedPath,packPath])
+      assert([...seen].some(key=>key.startsWith(file)), 'Missing '+file)
     // Allow the first visible player models and the initial map to settle.
     await page.waitForTimeout(7000)
     warm=true

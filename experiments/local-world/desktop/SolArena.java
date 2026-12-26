@@ -11,6 +11,8 @@ import net.runelite.api.coords.LocalPoint;
 final class SolArena {
     private final List<RuneLiteObject> scenery = new ArrayList<>(), crystals = new ArrayList<>();
     private final List<bx> effects = new ArrayList<>();
+    private final java.util.Map<LocalPoint,Integer> pendingSand = new java.util.HashMap<>();
+    private int arenaTick;
     private String lastMessage = "";
 
     private static String text(ByteBuffer input) {
@@ -26,8 +28,10 @@ final class SolArena {
         object.setModel(model);
         object.setLocation(tile,game.getTopLevelWorldView().getPlane());
         object.setOrientation(angle);
-        object.setAnimation(game.loadAnimation(animation));
-        object.setShouldLoop(true);
+        if (animation >= 0) {
+            object.setAnimation(game.loadAnimation(animation));
+            object.setShouldLoop(true);
+        }
         object.setActive(true);
         return object;
     }
@@ -48,6 +52,8 @@ final class SolArena {
         for (var object : scenery) object.setActive(false);
         for (var object : crystals) object.setActive(false);
         for (var effect : effects) effect.setFinished(true);
+        pendingSand.clear();
+        arenaTick = 0;
         scenery.clear();
         crystals.clear();
         effects.clear();
@@ -76,18 +82,22 @@ final class SolArena {
                 if (orb!=null) crystals.add(orb);
             }
         }
+        // LOC_ADD_CHANGE 50746 (Molten Sand) follows spot 2698 by five
+        // server ticks. Retry on a cold model cache, and clear on reset.
+        arenaTick++;
+        pendingSand.entrySet().removeIf(entry -> {
+            if (entry.getValue() > arenaTick) return false;
+            var sand = place(game,51240,-1,entry.getKey(),0);
+            if (sand == null) return false;
+            scenery.add(sand);
+            return true;
+        });
         effects.removeIf(bx::finished);
         while (data.hasRemaining()) {
             int id = data.getChar();
             var tile = LocalPoint.fromWorld(view,data.getChar(),data.getChar());
             int delay = data.getChar(), height = data.getChar();
-            // The pool graphic lasts 30 cycles, but the damaging tile remains
-            // until the encounter ends. Loop its cache sequence on the tile.
-            if (id == 2698) {
-                var pool = place(game,51243,10812,tile,0);
-                if (pool != null) scenery.add(pool);
-                continue;
-            }
+            if (id == 2698) pendingSand.put(tile,arenaTick+5);
             int z = Perspective.getTileHeight(game,tile,view.getPlane()) - height;
             var effect = new bx((df)view,id,view.getPlane(),tile.getX(),tile.getY(),z,delay,game.getGameCycle());
             view.getGraphicsObjects().addLast(effect);

@@ -3,6 +3,7 @@ import {PoweredStaff} from '../../../../osrs-sdk/src/sdk/weapons/PoweredStaff'
 import {AttackStyle} from '../../../../osrs-sdk/src/sdk/AttackStylesController'
 import {FremennikWarbander} from '../../../src/content/colosseum/js/mobs/FremennikWarband'
 import {SolHeredit,SolAnimations} from '../../../src/content/colosseum/js/mobs/SolHeredit'
+import {SolarFlareOrb} from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
 import {SolGroundSlam} from '../../../src/content/colosseum/js/entities/SolGroundSlam'
 import {GraphicsObject} from './sol'
 import {effects} from './effects'
@@ -16,6 +17,7 @@ import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 
 // A client index identifies one particular spawn, even if the trainer adds
 // reinforcements at the front of the list or removes an NPC mid-wave.
+const firstFlareIndex = 32000
 const byIndex = new Map<number,Mob>()
 const indices = new WeakMap<Unit,number>()
 let nextIndex = 1
@@ -172,13 +174,20 @@ function solFrame(player:Player, boss:SolHeredit|undefined) {
     if (e instanceof GraphicsObject) {
       word(e.spotAnimId)
       tile(e.location)
-      word(e.options.delay ?? 0)
-      word(Math.round((e.options.height ?? 0)*128))
+      const pool = e.spotAnimId === COLOSSEUM_ASSETS.spotAnims.sandPool.id
+      word(pool ? 30 : e.options.delay ?? 0)
+      word(pool ? 0 : Math.round((e.options.height ?? 0)*128))
       entities.splice(i,1)
-    } else if (e instanceof SolGroundSlam && e.age===0) {
-      word(COLOSSEUM_ASSETS.spotAnims.solDust.id)
+    } else if (e instanceof SolGroundSlam && e.age===1) {
+      // Zone graphics arrive three ticks after the pose, one tick after
+      // the simulation creates the hazard. Each square ring adds two cycles.
+      const centre = (e.from.size-1)/2
+      const radius = Math.max(Math.abs(e.location.x-e.from.location.x-centre),
+        Math.abs(e.location.y-e.from.location.y+centre))
+      // Cosmetic variation must not advance the combat RNG.
+      word(COLOSSEUM_ASSETS.spotAnims.solDust.id + (e.location.x*17+e.location.y*7+(boss?.tickNumber ?? 0))%3)
       tile(e.location)
-      word(Math.round((e.delay ?? 0)*30))
+      word(2*radius)
       word(0)
     }
   }
@@ -223,17 +232,19 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     let index = indices.get(mob)
     if (!index) {
       index = nextIndex++
-      if (nextIndex === 32767) nextIndex = 1
+      if (nextIndex === firstFlareIndex) nextIndex = 1
       indices.set(mob,index)
       watchAnimations(mob)
     }
     byIndex.set(index,mob)
   }
   const sol = wave===12 ? solFrame(player,mobs.find(m=>m instanceof SolHeredit) as SolHeredit|undefined) : []
+  const flares = phase==='active' ? player.region.entities.filter(e=>e instanceof SolarFlareOrb) : []
+  const count = mobs.length+flares.length
   const projectiles = shots(player)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + 30*mobs.length + sol.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + 30*count + sol.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
@@ -273,8 +284,17 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
       offset += 2
     }
   }
+  // Native NPCs provide interpolation and the cache's model scale. Keep
+  // these non-combat actors out of targeting, XP and wave completion.
+  for (const [slot,flare] of flares.entries()) {
+    const {x,y} = flare.location
+    for (const value of [firstFlareIndex+slot,12826,1798+x,3132-y,-1,0,0,-1,-1,-1,-1,0,-1,-1,-1]) {
+      data.setUint16(offset,value)
+      offset += 2
+    }
+  }
   out.set(sol,offset)
   offset += sol.length
-  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase),mobs.length],offset)
+  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase),count],offset)
   return out
 }

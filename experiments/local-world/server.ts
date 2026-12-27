@@ -1,3 +1,4 @@
+import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
 import {desktopTick,desktopAction,desktopLoadout,itemId} from "./simulation/worker"
@@ -141,8 +142,16 @@ if (!resume) send(login(previous.x,previous.y))
 function tick() {
   const ate = Boolean(player.eats.currentFood)
   if (!waves || (waves.phase !== 'dead' && waves.phase !== 'cleared')) {
-    if (desktop) advanceTimers(player)
+    if (desktop) {
+      advanceTimers(player)
+      arceuus(player).advance(player)
+    }
     world.tickWorld()
+    if (desktop) {
+      const spells = arceuus(player)
+      if (player.isDying() || waves?.phase==='dead' || waves?.phase==='cleared') spells.thrall = undefined
+      else spells.thrall?.tick()
+    }
   }
   if (waves?.getSelectedWave() === 12 && waves.phase === 'active' && waves.getWaveTick() === 0)
     reset = true // entering the inner arena is a teleport

@@ -1,3 +1,4 @@
+import {arceuus} from './arceuus'
 import {timers,TimedPotion} from './effects'
 import {sound} from '../headless'
 import { Potion } from '../../../../osrs-sdk/src/sdk/gear/Potion'
@@ -66,13 +67,14 @@ const prayerSounds:Record<number,number> = {
 }
 
 type Action = {
-  quick?:boolean, special?:boolean, run?:boolean, prayer?:number,
+  spell?:number, quick?:boolean, special?:boolean, run?:boolean, prayer?:number,
   eat?:number, equip?:number, unequip?:number, item?:number,
   drag?:number, to?:number, other?:number
 }
 export function desktopAction(player:Player, data:Action) {
   const weapon = player.equipment.weapon
-  if (data.quick === true && player.currentStats.prayer > 0) {
+  if (Number.isInteger(data.spell)) arceuus(player).request(data.spell)
+  else if (data.quick === true && player.currentStats.prayer > 0) {
     const state = timers(player)
     state.quick = !state.quick
     for (const prayer of player.prayerController.prayers) {
@@ -215,7 +217,8 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
     previousTarget = target
   }
   const pose = takeAnimation(player)
-  const sequence = ate ? animation.eat.id
+  const cast = arceuus(player).sequence
+  const sequence = cast>=0 ? cast : ate ? animation.eat.id
     : pose === Obligator.thrust ? Obligator.thrust
     : SEMANTIC_POSE_MAP[pose as keyof typeof SEMANTIC_POSE_MAP]?.id ?? -1
   if (sequence >= 0 || reset) {

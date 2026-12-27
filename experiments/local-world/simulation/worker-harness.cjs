@@ -41,9 +41,12 @@ function decode(frame) {
   const trailer = xpStart-14
   const [soundCount,combat,ranged,surge,special,flags,spot] =
     Array.from({length:7},(_,i)=>frame.readInt16BE(trailer+i*2))
-  const end = trailer-4*soundCount
+  const [duration,cooldown,charges,deathCooldown,result] =
+    Array.from({length:5},(_,i)=>frame.readUInt16BE(trailer-10+i*2))
+  const spells = {duration,cooldown,charges,deathCooldown,result}
+  const end = trailer-10-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {wave,phase,xp,message,feedback,lasers,ground,mobs,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
+  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
 }
 
 module.exports = function desktopWorker(search="?desktop") {

@@ -1,3 +1,4 @@
+import {arceuus} from './arceuus'
 import {ScytheOfVitur} from '../../../../osrs-sdk/src/content/weapons/ScytheOfVitur'
 import {PoweredStaff} from '../../../../osrs-sdk/src/sdk/weapons/PoweredStaff'
 import {AttackStyle} from '../../../../osrs-sdk/src/sdk/AttackStylesController'
@@ -240,7 +241,8 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   }
   const sol = wave===12 ? solFrame(player,mobs.find(m=>m instanceof SolHeredit) as SolHeredit|undefined) : []
   const flares = phase==='active' ? player.region.entities.filter(e=>e instanceof SolarFlareOrb) : []
-  const count = mobs.length+flares.length
+  const spells = arceuus(player)
+  const count = mobs.length+flares.length+Number(!!spells.thrall)
   const projectiles = shots(player)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
@@ -253,6 +255,10 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     offset += 2
   }
   collectXp(player)
+  if (spells.xp) experience.set('magic',(experience.get('magic') ?? 0)+spells.xp)
+  // Ended waves keep sending snapshots without advancing the world.
+  // A cast, its pose and its XP are emitted only once.
+  spells.result = 0
   // HP already has a little-endian UPDATE_STAT packet at the start of the frame.
   data.setUint32(0,totalXp('hitpoint'),true)
   for (const skill of skills) {
@@ -289,6 +295,13 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   for (const [slot,flare] of flares.entries()) {
     const {x,y} = flare.location
     for (const value of [firstFlareIndex+slot,12826,1798+x,3132-y,-1,0,0,-1,-1,-1,-1,0,-1,-1,-1]) {
+      data.setUint16(offset,value)
+      offset += 2
+    }
+  }
+  if (spells.thrall) {
+    const target = spells.thrall.target
+    for (const value of spells.record(target ? indices.get(target) ?? -1 : -1)) {
       data.setUint16(offset,value)
       offset += 2
     }

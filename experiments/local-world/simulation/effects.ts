@@ -1,3 +1,4 @@
+import {arceuus} from './arceuus'
 import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 import {Piety} from '../../../../osrs-sdk/src/content/prayers/Piety'
 import {RapidHeal} from '../../../../osrs-sdk/src/content/prayers/RapidHeal'
@@ -95,7 +96,7 @@ export function advanceTimers(player:Player) {
   if (player.eats.currentPotion) sound(2401)
 }
 
-// Variable sound records (ID and client-cycle delay), then a fixed 14-byte trailer.
+// Variable sound records (ID and client-cycle delay), then a fixed 24-byte trailer.
 export function effects(player:Player,spot:number) {
   const state = timers(player)
   // The SDK dispatches the shriek two ticks later. Schedule both synths
@@ -111,6 +112,8 @@ export function effects(player:Player,spot:number) {
   sounds.length = 0
   // Upgraded prayers have a separate client varp from the base prayer book.
   const zeal = Boolean(player.prayerController.isPrayerActiveByName('Zeal'))
-  return [...words,words.length/2,state.combat,state.ranged,Math.ceil(state.surge/10),
-    player.currentStats.specialAttack,Number(player.useSpecialAttack) | Number(state.quick)<<1 | Number(zeal)<<2,spot]
+  const spells = arceuus(player)
+  return [...words,spells.duration,spells.cooldown,spells.charges,spells.deathCooldown,spells.result,
+    words.length/2,state.combat,state.ranged,Math.ceil(state.surge/10),
+    player.currentStats.specialAttack,Number(player.useSpecialAttack) | Number(state.quick)<<1 | Number(zeal)<<2,spells.spot>=0 ? spells.spot : spot]
 }

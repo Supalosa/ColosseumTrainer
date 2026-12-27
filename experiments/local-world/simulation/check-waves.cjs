@@ -180,10 +180,15 @@ for (let i=0; i<6; i++) {
   if (shot.shots.length) break
 }
 assert.equal(equipment(shot,3),27610)
-assert.deepEqual(shot.shots.map(s=>[s.id,s.delay,s.end]),[[2291,0,15],[2007,15,30],[2007,30,45]])
+assert.deepEqual(shot.shots.map(s=>[s.id,s.delay,s.end]),[[2291,31,58],[2007,58,73],[2007,73,88]])
 assert.equal(shot.shots[0].target,bowTarget.index)
 assert.equal(shot.shots[1].source,bowTarget.index)
 assert.equal(shot.shots[2].source,shot.shots[1].target)
+assert.deepEqual(shot.sounds,[[6797,0],[6672,0],[6735,0]])
+const hitTargets = frame => frame.mobs.filter(m=>m.hits.length).map(m=>m.index).sort()
+assert.deepEqual(hitTargets(step()),[])
+assert.deepEqual(hitTargets(step()),[shot.shots[0].target,shot.shots[1].target].sort())
+assert.deepEqual(hitTargets(step()),[shot.shots[2].target])
 
 const warband = [12816,12814,12815]
 const shaman=12811, javelin=12817, manticore=12818, shockwave=12819

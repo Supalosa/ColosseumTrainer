@@ -1,9 +1,12 @@
+import { arceuus } from './arceuus'
+import type { Unit } from '../../../../osrs-sdk/src/sdk/Unit'
 import { SolarFlareOrb } from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
-import { Trainer } from '../headless'
+import { Sound, Trainer } from '../headless'
 import { Obligator } from './obligator'
 import { EquipmentControls } from './sol'
 import { TimedPotion } from './effects'
 import { DelayedAction } from '../../../../osrs-sdk/src/sdk/DelayedAction'
+import { cacheSound } from '../../../../osrs-sdk/src/sdk/audio/CacheSoundEffects'
 import { Settings } from '../../../../osrs-sdk/src/sdk/Settings'
 import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
 import type { UnitEquipment } from '../../../../osrs-sdk/src/sdk/Unit'
@@ -32,6 +35,13 @@ class DesktopWavesRegion extends WavesRegion {
     inventory[27] = new Obligator()
     player.setUnitOptions({equipment,inventory})
     configureColosseumPlayer(player)
+    // Revision 243 sends one SYNTH_SOUND per incoming splat, even on a
+    // block. Rotate variants without consuming the simulation's RNG.
+    let damageVariant = 0, blockVariant = 0
+    player.hitSound = damaged => {
+      const id = damaged ? 509 + damageVariant++ % 2 : 2841 + blockVariant++ % 5
+      return new Sound(cacheSound(id),1,400) // 20 client cycles
+    }
     player.currentStats.range = player.stats.range + Math.floor(player.stats.range*.1)+4
     return {player}
   }
@@ -40,6 +50,12 @@ class DesktopWavesRegion extends WavesRegion {
     this.setSelectedWave(wave)
     colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
     this.requestWaveStart()
+  }
+
+  override onUnitDeath(unit:Unit) {
+    super.onUnitDeath(unit)
+    const player = this.players[0]
+    if (player) arceuus(player).killed(player,unit)
   }
 
   solarFlare = 0

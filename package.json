@@ -7,7 +7,7 @@
     "start": "npx webpack serve",
     "build": "webpack",
     "build:worker": "node experiments/local-world/build-worker.cjs",
-    "test:worker": "npm run build:worker && cd experiments/local-world/simulation && node check-worker.cjs && node check-clock.cjs && node check-effects.cjs && node check-waves.cjs",
+    "test:worker": "npm run build:worker && cd experiments/local-world/simulation && node check-worker.cjs && node check-clock.cjs && node check-effects.cjs && node check-waves.cjs && node check-thralls.cjs && node check-arceuus.cjs",
     "test": "jest",
     "assets": "osrs-sdk-assets build",
     "link:sdk": "npm --prefix ../osrs-sdk run build && npm link ../osrs-sdk ../osrs-sdk/packages/osrs-sdk-react ../osrs-sdk/packages/osrs-sdk-assets",

@@ -25,8 +25,14 @@ function decode(frame) {
     const damage = hits.length ? hits.reduce((sum,n)=>sum+n) : -1
     return {index,id,x,y,animation,hp,maxHp,damage,hits,facing,orbs}
   })
-  const shotCount = frame[start-1]
-  const shotStart = start - 1 - 20*shotCount
+  const itemCount = frame.readUInt16BE(start-2)
+  const itemStart = start - 2 - 6*itemCount
+  const items = Array.from({length:itemCount},(_,i) => {
+    const [id,x,y] = Array.from({length:3},(_,j) => frame.readUInt16BE(itemStart+6*i+2*j))
+    return {id,x,y}
+  })
+  const shotCount = frame[itemStart-1]
+  const shotStart = itemStart - 1 - 20*shotCount
   const shots = Array.from({length:shotCount},(_,i) => {
     const offset = shotStart + 20*i
     const [id,delay,end,source,target,x,y,toX,toY,impact] =
@@ -46,7 +52,7 @@ function decode(frame) {
   const spells = {duration,cooldown,charges,deathCooldown,result}
   const end = trailer-10-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
+  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
 }
 
 module.exports = function desktopWorker(search="?desktop") {

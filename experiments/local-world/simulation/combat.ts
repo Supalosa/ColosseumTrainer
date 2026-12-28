@@ -241,7 +241,7 @@ function totalXp(skill:string) {
   return Math.min(200_000_000,13_034_431+Math.floor(experience.get(skill) ?? 0))
 }
 
-export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number) {
+export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number, ground:number[]) {
   byIndex.clear()
   // Allocate slots before resolving any launch on a spawn tick.
   for (const mob of mobs) {
@@ -262,7 +262,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + 30*count + sol.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
@@ -290,6 +290,13 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     offset += 2
   }
   out[offset++] = projectiles.length/10
+  // Ground items, three words each, then their count.
+  for (const value of ground) {
+    data.setUint16(offset,value)
+    offset += 2
+  }
+  data.setUint16(offset,ground.length/3)
+  offset += 2
   for (const mob of mobs) {
     const index = indices.get(mob)!
     const id = (mob.constructor as typeof Mob & {NPC_ID:number}).NPC_ID

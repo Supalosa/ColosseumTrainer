@@ -66,10 +66,19 @@ const prayerSounds:Record<number,number> = {
   16:2678,21:2675,22:2677,23:2676,25:2680,33:2685,35:12645,36:2670
 }
 
+// One record per item on the floor: cache ID, then world X and Y.
+export function groundItems(player:Player):number[] {
+  const records:number[] = []
+  for (const [x,column] of Object.entries(player.region.groundItems))
+    for (const [y,items] of Object.entries(column))
+      for (const item of items) records.push(itemId(item),1798+Number(x),3132-Number(y))
+  return records
+}
+
 type Action = {
   spell?:number, quick?:boolean, special?:boolean, run?:boolean, prayer?:number,
   eat?:number, equip?:number, unequip?:number, item?:number,
-  drag?:number, to?:number, other?:number
+  drag?:number, to?:number, other?:number, drop?:number, take?:[number,number]
 }
 export function desktopAction(player:Player, data:Action) {
   const weapon = player.equipment.weapon
@@ -114,6 +123,18 @@ export function desktopAction(player:Player, data:Action) {
     const slot = slots[data.unequip]
     const gear = slot && player.equipment[slot]
     if (gear && itemId(gear) === data.item && !parryClick(gear.type)) gear.unequip(player)
+  } else if (Number.isInteger(data.drop)) {
+    // The item lands on the player's tile without stopping their movement.
+    const item = player.inventory[data.drop]
+    if (item && itemId(item) === data.item) {
+      player.inventory[data.drop] = null
+      player.region.addGroundItem(player,item,player.location.x,player.location.y)
+    }
+  } else if (Array.isArray(data.take)) {
+    // Walk to the item and take it on arrival, as in Player.takeSeekingItem.
+    const [x,y] = data.take.map(value => value+24)
+    const item = player.region.groundItemsAtLocation(x,y).find(item => itemId(item) === data.item)
+    if (item) player.setSeekingItem(item)
   }
   if (player.equipment.weapon !== weapon) player.useSpecialAttack = false
 }

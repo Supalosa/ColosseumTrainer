@@ -32,6 +32,49 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   assert.deepEqual([inventory(wield,27),inventory(wield,8)],[23995,22322])
 }
 
+// Supplies dropped on the setup screen stay on their tiles through the wave
+// and can be taken back. A restart restores the floor and the inventory as
+// they were at the start, so no item or dose is lost or duplicated.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  const floor = frame => frame.items.map(({id,x,y})=>[id,x,y])
+  const slots = frame => Array.from({length:28},(_,i)=>inventory(frame,i))
+  const doses = ids => ids.filter(id=>id>=3024 && id<=3030).reduce((sum,id)=>sum+4-(id-3024)/2,0)
+  assert.equal(inventory(world.step({eat:21,item:3024}),21),3026)
+  world.send({drop:21,item:3026})
+  world.send({drop:22,item:3026}) // stale item ID
+  const dropped = world.step({drop:22,item:3024})
+  assert.deepEqual(floor(dropped),[[3026,1815,3108],[3024,1815,3108]])
+  assert.deepEqual([inventory(dropped,21),inventory(dropped,22)],[-1,-1])
+  for (let i=0, walked=world.step({target:[2,-5]}); walked.player[112]; i++) {
+    assert(i<10)
+    walked = world.step()
+  }
+  const setup = world.step({drop:17,item:6685})
+  const placed = [[3026,1815,3108],[3024,1815,3108],[6685,1824,3113]]
+  assert.deepEqual(floor(setup),placed)
+  assert.equal(doses([...slots(setup),...setup.items.map(i=>i.id)]),11)
+  world.send({wave:1,aggressive:false})
+  let state
+  for (let i=0; i<6; i++) state = world.step()
+  assert.equal(state.phase,2)
+  assert.deepEqual(floor(state),placed)
+  world.send({take:[-7,0],item:3026})
+  for (let i=0; inventory(state,17)!==3026; i++) { assert(i<15); state = world.step() }
+  assert.deepEqual(floor(state),placed.slice(1))
+  // Fill the two free slots. Take then leaves the item on the floor.
+  world.send({unequip:0,item:26382})
+  world.send({unequip:1,item:21295})
+  world.send({take:[-7,0],item:3024})
+  for (let i=0; i<3; i++) state = world.step()
+  assert(!slots(state).includes(-1))
+  assert.deepEqual(floor(state),placed.slice(1))
+  const restart = world.step({wave:1,setup:true})
+  assert.deepEqual(slots(restart),slots(setup))
+  assert.equal(equipment(restart,0),26382)
+  assert.deepEqual(floor(restart),placed)
+}
+
 // Thrust through two Fremenniks with the third just off the line.
 {
   const world = require('./worker-harness.cjs')('?desktop&waves')
@@ -332,6 +375,8 @@ send({target:[2,-5]})
 let walking = 0
 while (step().player[112]) assert(++walking<10)
 assert(walking>0)
+// A restore dropped on the start tile is still there in the next wave.
+send({drop:21,item:3024})
 state = start(1)
 const [berserker,archer,mage,serpent] = [...warband,shaman].map(id=>state.mobs.find(m=>m.id===id))
 const hits = new Map(state.mobs.map(m=>[m.index,[]]))
@@ -394,6 +439,7 @@ send({wave:2})
 for (let i=0; i<5; i++) assert.equal(step().phase,1)
 state = step()
 assert.deepEqual([state.wave,state.mobs.length,equipment(state,3)],[2,5,27610])
+assert.deepEqual(state.items,[{id:3024,x:1824,y:3113}])
 assert(state.hp>=carried && state.hp<=carried+1) // at most one regen tick
 
 // Both possible prayer orders. The second manticore holds its charged

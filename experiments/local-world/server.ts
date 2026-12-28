@@ -1,7 +1,7 @@
 import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
-import {desktopTick,desktopAction,desktopLoadout,itemId} from "./simulation/worker"
+import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId} from "./simulation/worker"
 import {createWaveRegion} from "./simulation/waves"
 import {watchAnimations,withNpcs,attack,experience} from "./simulation/combat"
 import {login,update} from "./packets"
@@ -11,6 +11,8 @@ import {Pathing} from '../../../osrs-sdk/src/sdk/Pathing'
 import {World} from '../../../osrs-sdk/src/sdk/World'
 import {Region} from '../../../osrs-sdk/src/sdk/Region'
 import {Player} from '../../../osrs-sdk/src/sdk/Player'
+import type {Item} from '../../../osrs-sdk/src/sdk/Item'
+import type {UnitEquipment} from '../../../osrs-sdk/src/sdk/Unit'
 import {InvisibleMovementBlocker} from '../../../osrs-sdk/src/content/MovementBlocker'
 import {Shark} from '../../../osrs-sdk/src/content/items/Shark'
 import {ProtectMelee} from '../../../osrs-sdk/src/content/prayers/ProtectMelee'
@@ -49,16 +51,32 @@ const params = new URLSearchParams(self.location?.search)
 const desktop = params.has('desktop')
 
 let waves:ReturnType<typeof createWaveRegion> | undefined
+// Items as they were when the player started from setup. A restart or
+// retry restores the same gear, inventory and floor, so dropped supplies
+// return to their tiles and are never also restored to the inventory.
+type Attempt = {equipment:UnitEquipment, inventory:(Item|null)[], floor:Item[]}
+let attempt:Attempt | undefined
+const floorItems = (region:Region) => Object.values(region.groundItems).flatMap(column => Object.values(column).flat())
+// Take and restore fresh copies, since potions lose doses in place.
+const copy = <T extends Item|null|undefined>(item:T):T =>
+  item && Object.assign(Object.create(Object.getPrototypeOf(item)),item,{_serialNumber:undefined})
+const copyAll = ({equipment,inventory,floor}:Attempt):Attempt => ({
+  equipment:Object.fromEntries(Object.entries(equipment).map(([slot,item]) => [slot,copy(item)])) as UnitEquipment,
+  inventory:inventory.map(copy),
+  floor:floor.map(copy)
+})
 const resume = self.nativeSession?.resume
 let reset = false
 function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
   sounds.length = 0
+  const previous = waves
   waves = createWaveRegion(number,south,aggressive)
   const flare = Number(params.get('solarFlare'))
   if (flare===1 || flare===2) waves.solarFlare = flare
   waves.world = world
   world.regions[0] = waves
   player = waves.initialiseRegion().player
+  const restored = !carry && attempt ? copyAll(attempt) : undefined
   if (carry) {
     // After a clear, the same player walks into the next wave with their
     // gear, stats, prayers, timers and tile, as in a continuous run.
@@ -71,7 +89,15 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
   } else {
     configureDesktopPrayers(player)
     watchAnimations(player)
+    if (restored) {
+      player.setUnitOptions({equipment:restored.equipment,inventory:restored.inventory})
+      player.useSpecialAttack = false
+    }
   }
+  // Floor items stay through each wave. A fresh player gets the floor
+  // they started with, alongside the inventory they started with.
+  const items = restored?.floor ?? (previous ? floorItems(previous) : [])
+  for (const item of items) waves.addGroundItem(player,item,item.groundLocation.x,item.groundLocation.y)
   reset = true
 }
 if (desktop && params.has('waves')) {
@@ -131,7 +157,9 @@ self.onmessage = ({data})=>{
     // Preserve switches, potions and prayers set up in the waiting room.
     // A Start after a clear carries the cleared arena's player into the wave.
     const carry = !data.setup && waves?.phase === 'cleared' ? player : undefined
-    if (data.setup || waves?.phase !== 'waiting') prepareWave(data.wave,south,aggressive,carry)
+    if (!data.setup && waves?.phase === 'waiting')
+      attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves)})
+    else prepareWave(data.wave,south,aggressive,carry)
     if (!data.setup) waves.start(data.wave,south,aggressive)
     return
   }
@@ -174,7 +202,7 @@ function tick() {
     player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)
   if (desktop) {
     const npcs = waves && waves.phase !== 'dead' ? [...waves.mobs,...waves.newMobs] : []
-    send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0))
+    send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player)))
     reset = false
   } else send(body)
   previous = {...player.location}

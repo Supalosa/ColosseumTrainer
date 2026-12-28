@@ -25,7 +25,7 @@ import {
 } from "./mobs";
 import { withWaveSpawnPathing } from "./mobs/WaveSpawnPathing";
 import { decodeLosWaveUrl, losWaveToPreconstructed } from "./LosWaveUrl";
-import type { PreconstructedNpc, PreconstructedWave } from "./PreconstructedWave";
+import type { PreconstructedNpc, PreconstructedReinforcements, PreconstructedWave } from "./PreconstructedWave";
 
 const WaveSerpentShaman = withWaveSpawnPathing(SerpentShaman);
 const WaveJavelinColossus = withWaveSpawnPathing(JavelinColossus);
@@ -50,12 +50,30 @@ export const WAVE_COMPOSITIONS = {
 } as const;
 
 export type WaveNumber = keyof typeof WAVE_COMPOSITIONS;
-export type ImportedReinforcements =
-  | "none"
-  | "jaguar"
-  | "shaman-jaguar"
-  | "minotaur"
-  | "minotaur-shaman";
+export type ImportedReinforcements = PreconstructedReinforcements;
+
+/**
+ * The wave whose opening lineup these NPCs are, or null. Waves 1-11 each open
+ * with a different lineup. A jaguar or minotaur means reinforcements have
+ * already arrived, and a lineup missing an NPC matches no wave.
+ */
+export function waveForPreconstructed(npcs: PreconstructedNpc[]): WaveNumber | null {
+  if (npcs.some((npc) => npc.type === "jaguar-warrior" || npc.type === "minotaur")) return null;
+  const count = (type: PreconstructedNpc["type"]) => npcs.filter((npc) => npc.type === type).length;
+  for (const [wave, composition] of Object.entries(WAVE_COMPOSITIONS)) {
+    if ("sol" in composition) continue;
+    if (composition.shaman === count("serpent-shaman") && composition.javelin === count("javelin-colossus")
+      && composition.manticore === count("manticore") && composition.shockwave === count("shockwave-colossus"))
+      return Number(wave) as WaveNumber;
+  }
+  return null;
+}
+
+/** The reinforcements that arrive during a wave. */
+export function reinforcementsForWave(wave: WaveNumber | null): ImportedReinforcements {
+  if (wave === null || wave === 12) return "none";
+  return wave <= 3 ? "jaguar" : wave <= 6 ? "shaman-jaguar" : wave <= 9 ? "minotaur" : "minotaur-shaman";
+}
 
 // Perimeter tiles derived from osrs-colosseum's blockedTileRanges. Only the
 // inaccessible tiles bordering an accessible tile are retained. Coordinates
@@ -184,14 +202,14 @@ export class WavesRegion extends ColosseumRegion {
   private spawnEligibilityPlayerLocation: { x: number; y: number } | null = null;
   private waveStateListeners = new Set<() => void>();
   private waveTick = 0;
-  protected preconstructedWave: PreconstructedWave | null;
+  private preconstructedWave: PreconstructedWave | null = null;
   private importedReinforcements: ImportedReinforcements = "none";
 
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
     super(loadouts);
     this.selectedWave = colosseumSettings.getSnapshot().waveNumber as WaveNumber;
     const imported = decodeLosWaveUrl(new URL(window.location.href));
-    this.preconstructedWave = imported && losWaveToPreconstructed(imported);
+    this.usePreconstructedWave(imported && losWaveToPreconstructed(imported));
   }
 
   override getName() {
@@ -297,9 +315,15 @@ export class WavesRegion extends ColosseumRegion {
   readonly getImportedReinforcements = () => this.importedReinforcements;
 
   importPreconstructedWave(wave: PreconstructedWave) {
-    this.preconstructedWave = wave;
-    this.importedReinforcements = "none";
+    this.usePreconstructedWave(wave);
     this.reset();
+  }
+
+  /** Start this wave instead of the selected one, with its own reinforcements or those of the wave it matches. */
+  protected usePreconstructedWave(wave: PreconstructedWave | null) {
+    this.preconstructedWave = wave;
+    this.importedReinforcements = !wave ? "none"
+      : wave.reinforcements ?? reinforcementsForWave(waveForPreconstructed(wave.npcs));
   }
 
   setImportedReinforcements(reinforcements: ImportedReinforcements) {
@@ -434,20 +458,15 @@ export class WavesRegion extends ColosseumRegion {
     if (!pool) return;
 
     let reinforcements: Mob[];
-    if (this.preconstructedWave) {
-      switch (this.importedReinforcements) {
-        case "jaguar": reinforcements = [pool.jaguar]; break;
-        case "shaman-jaguar": reinforcements = [pool.shaman, pool.jaguar]; break;
-        case "minotaur": reinforcements = [pool.minotaur]; break;
-        case "minotaur-shaman": reinforcements = [pool.minotaur, pool.shaman]; break;
-        default:
-          this.reinforcementsSpawned = true;
-          return;
-      }
-    } else if (this.selectedWave <= 3) reinforcements = [pool.jaguar];
-    else if (this.selectedWave <= 6) reinforcements = [pool.shaman, pool.jaguar];
-    else if (this.selectedWave <= 9) reinforcements = [pool.minotaur];
-    else reinforcements = [pool.minotaur, pool.shaman];
+    switch (this.preconstructedWave ? this.importedReinforcements : reinforcementsForWave(this.selectedWave)) {
+      case "jaguar": reinforcements = [pool.jaguar]; break;
+      case "shaman-jaguar": reinforcements = [pool.shaman, pool.jaguar]; break;
+      case "minotaur": reinforcements = [pool.minotaur]; break;
+      case "minotaur-shaman": reinforcements = [pool.minotaur, pool.shaman]; break;
+      default:
+        this.reinforcementsSpawned = true;
+        return;
+    }
 
     reinforcements = shuffle(reinforcements);
     const player = this.players[0];

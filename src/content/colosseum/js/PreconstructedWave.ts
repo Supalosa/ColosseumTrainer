@@ -10,7 +10,12 @@ export type PreconstructedWave = {
   player: { x: number; y: number } | null;
   /** Spawn after the five-tick wave-start countdown, with the Fremennik warband, instead of instantly. */
   countdown: boolean;
+  /** Who joins after the usual delay. Without it, the reinforcements of the wave whose opening lineup this is. */
+  reinforcements?: PreconstructedReinforcements;
 };
+
+export const PRECONSTRUCTED_REINFORCEMENTS = ["none", "jaguar", "shaman-jaguar", "minotaur", "minotaur-shaman"] as const;
+export type PreconstructedReinforcements = (typeof PRECONSTRUCTED_REINFORCEMENTS)[number];
 
 export const PRECONSTRUCTED_NPC_TYPES = [
   "serpent-shaman",
@@ -37,11 +42,13 @@ const point = (value: unknown): value is { x: number; y: number } =>
 /** Check a wave that arrived as untrusted data, such as a worker message. */
 export function readPreconstructedWave(value: unknown): PreconstructedWave | null {
   if (typeof value !== "object" || value === null) return null;
-  const { npcs, player, countdown } = value as Record<string, unknown>;
+  const { npcs, player, countdown, reinforcements } = value as Record<string, unknown>;
   if (!Array.isArray(npcs) || npcs.length === 0 || npcs.length > MAX_NPCS) return null;
   const start = point(player) ? { x: player.x, y: player.y } : null;
   if (player !== null && !start) return null;
   if (typeof countdown !== "boolean") return null;
+  if (reinforcements !== undefined && !PRECONSTRUCTED_REINFORCEMENTS.includes(reinforcements as PreconstructedReinforcements))
+    return null;
   const result: PreconstructedNpc[] = [];
   for (const npc of npcs) {
     if (!point(npc)) return null;
@@ -51,5 +58,7 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
       return null;
     result.push({ type: type as PreconstructedNpc["type"], x: npc.x, y: npc.y, attackPattern: attackPattern as string | null });
   }
-  return { npcs: result, player: start, countdown };
+  const wave: PreconstructedWave = { npcs: result, player: start, countdown };
+  if (reinforcements !== undefined) wave.reinforcements = reinforcements as PreconstructedReinforcements;
+  return wave;
 }

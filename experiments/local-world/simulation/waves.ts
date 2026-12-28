@@ -51,7 +51,7 @@ class DesktopWavesRegion extends WavesRegion {
   start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null) {
     this.setSelectedWave(wave)
     colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
-    this.preconstructedWave = preconstructed
+    this.usePreconstructedWave(preconstructed)
     this.requestWaveStart()
     const tile = preconstructed?.player
     const player = this.players[0]

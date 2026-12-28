@@ -22,14 +22,14 @@
 - Manticore `ur` means “uncharged, but style known”. The SDK now stores a
   preselected style separately; when the manticore performs normal style
   selection it adopts that preselection, with an initial attack delay of 10.
-- Reinforcements are suppressed for imported URLs because the URL does not
-  identify the wave number, and therefore does not identify their composition.
+- An imported wave's reinforcements default to those of the wave whose opening
+  lineup it matches. See Reinforcements.
 
 ## Reinforcements
 
 An LOS URL contains the current NPC composition and player location, but no
-wave number. The trainer therefore cannot reliably determine which
-reinforcements to spawn:
+wave number. Waves 1–11 each open with a different lineup, so a spawn with
+exactly one wave's opening NPCs identifies that wave and its reinforcements:
 
 - waves 1–3: Jaguar Warrior
 - waves 4–6: Serpent Shaman + Jaguar Warrior
@@ -37,13 +37,11 @@ reinforcements to spawn:
 - waves 10–11: Minotaur + Serpent Shaman
 - wave 12 has its own behavior
 
-For `_ws` imports, the start modal asks which reinforcement composition should
-spawn, including a `None` option. `None` is the default. A selected composition
-spawns after the normal reinforcement delay. Non-`_ws` snapshots do not offer
-the selector or invent future reinforcements.
-
-Until decided, test both `_ws` and non-`_ws` URLs and verify that NPCs are only
-inserted once and that movement/attack timing matches the intended snapshot.
+`waveForPreconstructed` makes the match. A spawn with a Jaguar Warrior or
+Minotaur already has its reinforcements, and a spawn missing an NPC matches no
+wave; both default to `None`. A `PreconstructedWave` can name its
+reinforcements instead, and the start modal's selector overrides the default.
+A selected composition spawns after the normal reinforcement delay.
 
 ## Settings/origin note
 

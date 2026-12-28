@@ -20,6 +20,10 @@ export enum MinotaurAnimations {
   Death = 6,
 }
 
+// Captured: a heal followed by its first melee ten ticks later, while the
+// player stood in reach from the ninth tick.
+const HEAL_DELAY = 10;
+
 export class Minotaur extends Mob {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.minotaur.id;
 
@@ -91,6 +95,8 @@ export class Minotaur extends Mob {
       if (!LineOfSight.hasLineOfSight(this.region, x, y, tx, ty, 1, 6)) continue;
       ally.currentStats.hitpoint = ally.stats.hitpoint;
       this.didAttack(MinotaurAnimations.Heal);
+      // A heal holds its next action, melee or heal, for two attack cycles.
+      this.attackDelay = HEAL_DELAY;
       break;
     }
   }

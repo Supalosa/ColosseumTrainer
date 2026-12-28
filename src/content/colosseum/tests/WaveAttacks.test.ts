@@ -100,6 +100,14 @@ describe("Colosseum attack timing", () => {
     minotaur.attackIfPossible();
     expect(ally.currentStats.hitpoint).toBe(ally.stats.hitpoint);
     expect(animation).toHaveBeenCalledWith(MinotaurAnimations.Heal, expect.any(Boolean));
-    expect(minotaur.attackDelay).toBe(5);
+    expect(minotaur.attackDelay).toBe(10);
+
+    // Back in reach, the player takes no melee until the tenth tick.
+    player.setLocation({ x: 10, y: 10 });
+    for (let tick = 1; tick <= 10; tick++) {
+      minotaur.timerStep();
+      minotaur.attackIfPossible();
+      expect(player.incomingProjectiles).toHaveLength(tick < 10 ? 1 : 2);
+    }
   });
 });

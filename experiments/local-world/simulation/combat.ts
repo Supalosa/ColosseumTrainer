@@ -12,6 +12,7 @@ import {serpentEndCycle} from '../../../src/content/colosseum/js/mobs/SerpentSha
 import {shockwaveEndCycle} from '../../../src/content/colosseum/js/mobs/ShockwaveColossus'
 import {sound,SoundCache} from '../headless'
 import {COLOSSEUM_ASSETS} from '../../../src/assets'
+import {Manticore} from '../../../../osrs-sdk/src/content/mobs/Manticore'
 import type {Mob} from '../../../../osrs-sdk/src/sdk/Mob'
 import type {Unit} from '../../../../osrs-sdk/src/sdk/Unit'
 import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
@@ -58,6 +59,14 @@ export function hits(unit:Unit) {
   if (unit.lastHitAgo !== 0) return []
   return unit.incomingProjectiles.filter(p => p.remainingDelay === 0 && p.damage >= 0 &&
     !(p.options.cancelOnDeath && p.from?.isDying())).map(p=>p.damage)
+}
+
+// Traced: the hit that kills a manticore also sends sound 599 to the player.
+// NpcPackets plays its area hit sound (600) on the client.
+const MANTICORE_DEATH = 599
+function manticoreSounds(mobs:Mob[]) {
+  for (const mob of mobs)
+    if (mob instanceof Manticore && hits(mob).length && mob.currentStats.hitpoint <= 0) sound(MANTICORE_DEATH)
 }
 
 // The trainer uses semantic action indices, while the client expects cache sequences.
@@ -142,6 +151,12 @@ function shots(player:Player) {
       case gfx.javelinArtilleryTarget.id:
         sound(sfx.javelinArtillery.id)
         break
+      case gfx.javelinColossusArtilleryExplosion.id: {
+        // Traced: area sound 8352 (radius 15) at the landing tile.
+        const tile = p.to as {x:number,y:number}
+        if (Math.max(Math.abs(player.location.x-tile.x),Math.abs(player.location.y-tile.y)) <= 15) sound(8352)
+        break
+      }
     }
     const to = 'location' in p.to ? p.to.location : p.to
     const centre = 'location' in p.to ? (p.to.size-1)/2 : 0
@@ -244,6 +259,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   const spells = arceuus(player)
   const count = mobs.length+flares.length+Number(!!spells.thrall)
   const projectiles = shots(player)
+  manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
   const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + 30*count + sol.length + 3)

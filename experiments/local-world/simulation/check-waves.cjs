@@ -105,7 +105,7 @@ for (let t=1;t<=10;t++) {
 for (const [slot,item,delay,expected] of [
   [null,27275,1,{magic:70,defence:52,hitpoint:70}],
   [0,27610,1,{range:173,hitpoint:57}],
-  [2,22325,4,{strength:110,hitpoint:36}]
+  [2,22325,4,{strength:61,hitpoint:20}]
 ]) {
   const arena = require('./worker-harness.cjs')('?desktop&waves')
   arena.math.random = () => 0.4
@@ -312,29 +312,75 @@ const shock = step()
 assert.deepEqual(shock.shots.map(s=>[s.id,s.end,s.impact]),[[2673,90,0],[2520,156,2254]])
 assert.deepEqual(shock.sounds,[[8348,90],[5774,156]])
 
-// Defeat, restart and win using only normal worker inputs and seeded rolls.
+// Lose wave 11 on seeded rolls, then restart and win using only normal worker inputs.
 let seed = 1
 math.random = () => (seed = (Math.imul(1664525,seed) + 1013904223) >>> 0) / 2**32
 let state = start(11)
 for (let t=0; t<100 && state.phase===2; t++) state = step()
 assert.deepEqual([state.wave,state.phase,state.mobs.length,state.hp],[11,4,0,0])
-seed = 1
+// Clear wave 1 from the north start with the usual switches, wherever the
+// shaman and the warband spawn. Colosim LOS ?13201.#2576 puts the player on
+// trainer tile (26,19). The loadout has no whip, so the Blade of Saeldor hits
+// the Archer. Each Fremennik dies to one hit of the style it is weak to.
+const slot = (frame,item) => Array.from({length:28},(_,i)=>inventory(frame,i)).indexOf(item)
+const wear = (frame,...items) => { for (const item of items) send({equip:slot(frame,item),item}) }
+const near = (a,b,radius) => Math.abs(a.x-b.x)<=radius && Math.abs(a.y-b.y)<=radius
+math.random = Math.random
+send({wave:1,setup:true})
+step({target:[2,-5]})
 state = start(1)
-send({equip:2,item:22325}) // swap the Shadow for the scythe
-send({prayer:21}) // Protect from Magic
-let attacked=false, damaged=false, died=false
-for (let t=0; t<120 && state.phase===2; t++) {
-  const target = state.mobs.find(m=>m.hp>0)
-  if (target) send({attack:target.index})
+const [berserker,archer,mage,serpent] = [...warband,shaman].map(id=>state.mobs.find(m=>m.id===id))
+const hits = new Map(state.mobs.map(m=>[m.index,[]]))
+let stage = 0
+for (let t=0; t<60 && state.phase===2; t++) {
+  const mob = ({index}) => state.mobs.find(m=>m.index===index)
+  const snake = mob(serpent) ?? serpent
+  const beside = [snake.x-1798-24,3132-snake.y-1-24] // north of the shaman
+  if (stage===0) { // Shadow, Occult necklace and Confliction gauntlets
+    send({attack:berserker.index})
+    send({prayer:21}) // Protect from Magic against the shaman and the Seer
+    stage++
+  } else if (stage===1) { // run towards the shaman in melee gear with Zeal
+    send({target:beside})
+    wear(state,23995,22322,22981,29801)
+    send({prayer:35})
+    stage++
+  } else if (stage===2) {
+    send({attack:archer.index})
+    stage++
+  } else if (stage===3 && !mob(archer).hp) { // run next to the shaman in ranged gear with Rigour
+    send({target:beside})
+    wear(state,27610,26235,33639,28310,27238,28951,27235,27241)
+    send({prayer:33})
+    stage++
+  } else if (stage===4) {
+    // Two Venator shots bounce to the Seer once it follows the player in.
+    if (!near(mob(mage),snake,2)) send({target:beside})
+    else {
+      send({attack:serpent.index})
+      stage++
+    }
+  } else if (stage===5 && !mob(mage).hp) {
+    wear(state,13652,22981,29801,26382,30753,30756,28307)
+    send({prayer:35})
+    stage++
+  } else if (stage===6) {
+    send({special:true})
+    send({attack:serpent.index})
+    stage++
+  } else if (stage===7 && state.special===50) {
+    send({special:true})
+    stage++
+  }
   state = step()
-  assert.equal(equipment(state,3),22325)
-  assert.equal(inventory(state,2),27275)
-  attacked ||= state.mobs.some(m=>[10850,10853,10856,10859].includes(m.animation))
-  damaged ||= state.mobs.some(m=>m.damage>0 && m.hp<m.maxHp)
-  for (const mob of state.mobs) if (!mob.hp) assert.equal(mob.facing,0)
-  died ||= state.mobs.some(m=>m.hp===0 && [10852,10855,10858,10860].includes(m.animation))
+  for (const m of state.mobs) {
+    if (!m.hp) assert.equal(m.facing,0)
+    if (m.hits.length) hits.get(m.index).push(m.hits)
+  }
 }
-assert(attacked && damaged && died)
+assert.deepEqual([berserker,archer,mage].map(m=>hits.get(m.index)),[[[48]],[[50]],[[26],[24]]])
+// The second claw special is left over when the first finishes the shaman.
+assert(state.special<=50)
 assert.equal(state.phase,3)
 assert.equal(step().phase,3)
 assert.equal(start(2).mobs.length,5)

@@ -450,15 +450,17 @@ for (const roll of [0.31,0.79]) {
   arena.send({wave:9,south:true,aggressive:true})
   const previousCharges = new Map()
   const order = roll < 0.5 ? [2683,2681,2685] : [2681,2683,2685]
-  for (let tick = -5; tick <= 19; tick++) {
+  for (let tick = -5; tick <= 20; tick++) {
     const frame = arena.step()
     if (tick < 0) continue
     const pair = frame.mobs.filter(mob => mob.id === manticore)
     assert.equal(pair.length,2)
     for (const [i,mob] of pair.entries()) {
-      const launch = 12 + i*5
+      // RSProx: the first orb shows 8 ticks after a wave-start spawn and
+      // the throw starts at 13, since the spawn cooldown delays the pick.
+      const launch = 13 + i*5
       const expected = order.map((id,slot) =>
-        (tick >= 7+slot && tick < launch+slot) || (i===0 && tick>=17+slot) ? id : -1)
+        (tick >= 8+slot && tick < launch+slot) || (i===0 && tick>=18+slot) ? id : -1)
       assert.deepEqual(mob.orbs,expected)
       const shots = frame.shots.filter(shot=>shot.source===mob.index)
       assert.deepEqual(shots.map(shot=>shot.id),tick>=launch && tick<launch+3 ? [order[tick-launch]] : [])

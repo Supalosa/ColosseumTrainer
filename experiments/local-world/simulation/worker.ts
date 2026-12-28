@@ -124,12 +124,7 @@ export function desktopAction(player:Player, data:Action) {
     const gear = slot && player.equipment[slot]
     if (gear && itemId(gear) === data.item && !parryClick(gear.type)) gear.unequip(player)
   } else if (Number.isInteger(data.drop)) {
-    // The item lands on the player's tile without stopping their movement.
-    const item = player.inventory[data.drop]
-    if (item && itemId(item) === data.item) {
-      player.inventory[data.drop] = null
-      player.region.addGroundItem(player,item,player.location.x,player.location.y)
-    }
+    if (player.inventory[data.drop] && itemId(player.inventory[data.drop]) === data.item) player.dropItem(data.drop)
   } else if (Array.isArray(data.take)) {
     // Walk to the item and take it on arrival, as in Player.takeSeekingItem.
     const [x,y] = data.take.map(value => value+24)

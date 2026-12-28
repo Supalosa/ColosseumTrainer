@@ -14,6 +14,7 @@ import { LoadoutRegistry } from '../../../../osrs-sdk/src/content/LoadoutRegistr
 import { configureColosseumPlayer, wavesLoadout } from '../../../src/content/colosseum/js/ColosseumLoadout'
 import { colosseumSettings } from '../../../src/content/colosseum/js/ColosseumSettings'
 import { WavesRegion, WAVE_COMPOSITIONS, type WaveNumber } from '../../../src/content/colosseum/js/WavesRegion'
+import type { PreconstructedWave } from '../../../src/content/colosseum/js/PreconstructedWave'
 
 function waveItem(id:number|null):Item|null {
   if (id === null) return null
@@ -46,10 +47,18 @@ class DesktopWavesRegion extends WavesRegion {
     return {player}
   }
 
-  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean) {
+  /** Start the selected wave, or a preconstructed one. Returns true when it moved the player. */
+  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null) {
     this.setSelectedWave(wave)
     colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
+    this.preconstructedWave = preconstructed
     this.requestWaveStart()
+    const tile = preconstructed?.player
+    const player = this.players[0]
+    if (!tile || !player || (player.location.x === tile.x && player.location.y === tile.y)) return false
+    player.setLocation(tile)
+    player.moveTo(tile.x,tile.y)
+    return true
   }
 
   override onUnitDeath(unit:Unit) {

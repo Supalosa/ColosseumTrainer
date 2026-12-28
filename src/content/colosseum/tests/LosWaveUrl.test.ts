@@ -1,4 +1,5 @@
-import { decodeLosWaveUrl, decodePastedLosWaveUrl, translateLosCoordinate } from "../js/LosWaveUrl";
+import { decodeLosWaveUrl, decodePastedLosWaveUrl, losWaveToPreconstructed, translateLosCoordinate } from "../js/LosWaveUrl";
+import { readPreconstructedWave } from "../js/PreconstructedWave";
 
 describe("LOS wave URLs", () => {
   test("decodes mob tokens, packed player coordinates, and wave-start flag", () => {
@@ -18,6 +19,22 @@ describe("LOS wave URLs", () => {
 
   test("translates solver coordinates into trainer coordinates", () => {
     expect(translateLosCoordinate({ x: 6, y: 11 })).toEqual({ x: 16, y: 20 });
+  });
+
+  test("builds a trainer wave in trainer coordinates", () => {
+    const wave = losWaveToPreconstructed(decodeLosWaveUrl(new URL("https://los.colosim.com/?11114r.14107.11082.#2822_ws"))!);
+
+    expect(wave).toEqual({
+      npcs: [
+        { type: "manticore", x: 21, y: 20, attackPattern: "r" },
+        { type: "serpent-shaman", x: 24, y: 19, attackPattern: null },
+        { type: "javelin-colossus", x: 21, y: 17, attackPattern: null },
+      ],
+      player: { x: 16, y: 20 },
+      countdown: true,
+    });
+    expect(readPreconstructedWave(JSON.parse(JSON.stringify(wave)))).toEqual(wave);
+    expect(losWaveToPreconstructed(decodeLosWaveUrl(new URL("https://los.colosim.com/?11119."))!)).toBeNull();
   });
 
   test("accepts pasted Colosim LOS URLs", () => {

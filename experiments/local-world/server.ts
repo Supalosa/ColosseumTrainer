@@ -3,6 +3,7 @@ import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
 import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId} from "./simulation/worker"
 import {createWaveRegion} from "./simulation/waves"
+import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
 import {watchAnimations,withNpcs,attack,experience} from "./simulation/combat"
 import {login,update} from "./packets"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
@@ -160,7 +161,10 @@ self.onmessage = ({data})=>{
     if (!data.setup && waves?.phase === 'waiting')
       attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves)})
     else prepareWave(data.wave,south,aggressive,carry)
-    if (!data.setup) waves.start(data.wave,south,aggressive)
+    // A preconstructed wave places its own NPCs and player tile. The client
+    // already checked it; an invalid one starts the selected wave instead.
+    const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)
+    if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed)) reset = true
     return
   }
   // A cleared arena stays live for switches, prayers and movement.

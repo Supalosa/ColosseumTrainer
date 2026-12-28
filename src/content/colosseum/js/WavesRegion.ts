@@ -24,7 +24,8 @@ import {
   ShockwaveColossus,
 } from "./mobs";
 import { withWaveSpawnPathing } from "./mobs/WaveSpawnPathing";
-import { decodeLosWaveUrl, translateLosCoordinate, type LosMobSpec, type LosWaveImport } from "./LosWaveUrl";
+import { decodeLosWaveUrl, losWaveToPreconstructed } from "./LosWaveUrl";
+import type { PreconstructedNpc, PreconstructedWave } from "./PreconstructedWave";
 
 const WaveSerpentShaman = withWaveSpawnPathing(SerpentShaman);
 const WaveJavelinColossus = withWaveSpawnPathing(JavelinColossus);
@@ -183,13 +184,14 @@ export class WavesRegion extends ColosseumRegion {
   private spawnEligibilityPlayerLocation: { x: number; y: number } | null = null;
   private waveStateListeners = new Set<() => void>();
   private waveTick = 0;
-  private losWaveImport: LosWaveImport | null;
+  protected preconstructedWave: PreconstructedWave | null;
   private importedReinforcements: ImportedReinforcements = "none";
 
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
     super(loadouts);
     this.selectedWave = colosseumSettings.getSnapshot().waveNumber as WaveNumber;
-    this.losWaveImport = decodeLosWaveUrl(new URL(window.location.href));
+    const imported = decodeLosWaveUrl(new URL(window.location.href));
+    this.preconstructedWave = imported && losWaveToPreconstructed(imported);
   }
 
   override getName() {
@@ -197,9 +199,7 @@ export class WavesRegion extends ColosseumRegion {
   }
 
   override initialiseRegion() {
-    const player = new Player(this, this.losWaveImport?.player
-      ? translateLosCoordinate(this.losWaveImport.player)
-      : { x: 17, y: 24 });
+    const player = new Player(this, this.preconstructedWave?.player ?? { x: 17, y: 24 });
     this.addPlayer(player);
 
     const mobOptions = {
@@ -281,7 +281,7 @@ export class WavesRegion extends ColosseumRegion {
     if (this.wavePhase === "waiting") this.waveStartRequested = true;
   }
 
-  readonly isLosWaveImport = () => this.losWaveImport !== null;
+  readonly isPreconstructedWave = () => this.preconstructedWave !== null;
 
   readonly subscribeWaveState = (listener: () => void) => {
     this.waveStateListeners.add(listener);
@@ -296,14 +296,14 @@ export class WavesRegion extends ColosseumRegion {
 
   readonly getImportedReinforcements = () => this.importedReinforcements;
 
-  importLosWave(imported: LosWaveImport) {
-    this.losWaveImport = imported;
+  importPreconstructedWave(wave: PreconstructedWave) {
+    this.preconstructedWave = wave;
     this.importedReinforcements = "none";
     this.reset();
   }
 
   setImportedReinforcements(reinforcements: ImportedReinforcements) {
-    if (this.wavePhase !== "waiting" || !this.losWaveImport) return;
+    if (this.wavePhase !== "waiting" || !this.preconstructedWave) return;
     this.importedReinforcements = reinforcements;
     this.notifyWaveStateChanged();
   }
@@ -326,9 +326,9 @@ export class WavesRegion extends ColosseumRegion {
         SoundCache.play(new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.waveStartAcknowledged.id), 0.1));
         this.notifyWaveStateChanged();
       };
-      if (this.losWaveImport) {
+      if (this.preconstructedWave) {
         this.waveStartRequested = false;
-        if (this.losWaveImport.fromWaveStart) {
+        if (this.preconstructedWave.countdown) {
           // delayed start
           countdown();
           return;
@@ -365,9 +365,8 @@ export class WavesRegion extends ColosseumRegion {
     const player = this.players[0];
     const aggressive = colosseumSettings.getSnapshot().npcsAggressive;
 
-    if (this.losWaveImport) {
-      // short circuit for LOS import
-      this.spawnLosWave(this.players[0], this.losWaveImport);
+    if (this.preconstructedWave) {
+      this.spawnPreconstructedWave(this.players[0], this.preconstructedWave);
       return;
     }
 
@@ -435,7 +434,7 @@ export class WavesRegion extends ColosseumRegion {
     if (!pool) return;
 
     let reinforcements: Mob[];
-    if (this.losWaveImport) {
+    if (this.preconstructedWave) {
       switch (this.importedReinforcements) {
         case "jaguar": reinforcements = [pool.jaguar]; break;
         case "shaman-jaguar": reinforcements = [pool.shaman, pool.jaguar]; break;
@@ -494,10 +493,9 @@ export class WavesRegion extends ColosseumRegion {
     });
   }
 
-  private spawnLosWave(player: Player, imported: LosWaveImport) {
-    const waveMobs = imported.mobs.map((spec) => this.createLosMob(spec, imported.fromWaveStart));
+  private spawnPreconstructedWave(player: Player, wave: PreconstructedWave) {
+    const waveMobs = wave.npcs.map((npc) => this.createPreconstructedMob(npc, wave.countdown));
     waveMobs.forEach((mob) => {
-      mob.setLocation(translateLosCoordinate({ x: mob.location.x, y: mob.location.y }));
       mob.setAggro(player);
       this.addMob(mob);
     });
@@ -505,24 +503,23 @@ export class WavesRegion extends ColosseumRegion {
     const spawnImportedReinforcements = this.importedReinforcements !== "none";
     this.reinforcementsSpawned = !spawnImportedReinforcements;
     this.reinforcementTicks = spawnImportedReinforcements ? REINFORCEMENT_DELAY_TICKS : 0;
-    if (imported.fromWaveStart) this.spawnFremennikWarband(player, true);
+    if (wave.countdown) this.spawnFremennikWarband(player, true);
   }
 
-  private createLosMob(spec: LosMobSpec, fromWaveStart: boolean): Mob {
-    const location = { x: spec.x, y: spec.y };
+  private createPreconstructedMob(npc: PreconstructedNpc, fromWaveStart: boolean): Mob {
+    const location = { x: npc.x, y: npc.y };
     const options = { cooldown: fromWaveStart ? 3 : 0 };
     let mob: Mob;
-    switch (spec.type) {
-      case 1: mob = fromWaveStart ? new WaveSerpentShaman(this, location, options) : new SerpentShaman(this, location, options); break;
-      case 2: mob = fromWaveStart ? new WaveJavelinColossus(this, location, options) : new JavelinColossus(this, location, options); break;
-      case 3: mob = fromWaveStart ? new WaveJaguarWarrior(this, location, options) : new JaguarWarrior(this, location, options); break;
-      case 4: mob = fromWaveStart ? new WaveManticore(this, location, options) : new Manticore(this, location, options); break;
-      case 5: mob = fromWaveStart ? new WaveMinotaur(this, location, options) : new Minotaur(this, location, options); break;
-      case 6: mob = fromWaveStart ? new WaveShockwaveColossus(this, location, options) : new ShockwaveColossus(this, location, options); break;
-      case 7: mob = fromWaveStart ? new WaveSerpentShaman(this, location, options) : new SerpentShaman(this, location, options); break;
-      default: throw new Error(`Unknown LOS NPC type: ${spec.type}`);
+    switch (npc.type) {
+      case "serpent-shaman": mob = fromWaveStart ? new WaveSerpentShaman(this, location, options) : new SerpentShaman(this, location, options); break;
+      case "javelin-colossus": mob = fromWaveStart ? new WaveJavelinColossus(this, location, options) : new JavelinColossus(this, location, options); break;
+      case "jaguar-warrior": mob = fromWaveStart ? new WaveJaguarWarrior(this, location, options) : new JaguarWarrior(this, location, options); break;
+      case "manticore": mob = fromWaveStart ? new WaveManticore(this, location, options) : new Manticore(this, location, options); break;
+      case "minotaur": mob = fromWaveStart ? new WaveMinotaur(this, location, options) : new Minotaur(this, location, options); break;
+      case "shockwave-colossus": mob = fromWaveStart ? new WaveShockwaveColossus(this, location, options) : new ShockwaveColossus(this, location, options); break;
+      default: throw new Error(`Unknown preconstructed NPC: ${npc.type}`);
     }
-    if (mob instanceof Manticore && spec.extra) mob.setAttackPattern(spec.extra);
+    if (mob instanceof Manticore && npc.attackPattern) mob.setAttackPattern(npc.attackPattern);
     return mob;
   }
 }

@@ -75,6 +75,27 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   assert.deepEqual(floor(restart),placed)
 }
 
+// A preconstructed wave spawns its own NPCs where it places them, after
+// moving the player to its tile, instead of the selected wave's lineup.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.send({wave:4,preconstructed:{player:{x:16,y:20},countdown:false,npcs:[
+    {type:'manticore',x:21,y:20,attackPattern:'m'},
+    {type:'serpent-shaman',x:24,y:20,attackPattern:null},
+    {type:'javelin-colossus',x:21,y:17,attackPattern:null},
+  ]}})
+  let frame = world.step()
+  assert.deepEqual([frame.phase,frame.mobs.length],[1,0])
+  frame = world.step()
+  assert.equal(frame.phase,2)
+  assert.deepEqual(frame.mobs.map(m=>[m.id,m.x,m.y]),[[12818,1819,3112],[12811,1822,3112],[12817,1819,3115]])
+  // An invalid one starts the selected wave rather than a broken spawn.
+  const fallback = require('./worker-harness.cjs')('?desktop&waves')
+  fallback.send({wave:1,preconstructed:{player:null,countdown:false,npcs:[{type:'dragon',x:21,y:20,attackPattern:null}]}})
+  for (let i=0; i<5; i++) fallback.step()
+  assert.deepEqual(fallback.step().mobs.map(m=>m.id).sort(),[12811,12814,12815,12816])
+}
+
 // Thrust through two Fremenniks with the third just off the line.
 {
   const world = require('./worker-harness.cjs')('?desktop&waves')

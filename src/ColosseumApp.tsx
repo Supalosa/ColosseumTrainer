@@ -20,7 +20,7 @@ import {
   colosseumSettings,
   ColosseumSettingsState,
 } from "./content/colosseum/js/ColosseumSettings";
-import { decodePastedLosWaveUrl } from "./content/colosseum/js/LosWaveUrl";
+import { decodePastedLosWaveUrl, losWaveToPreconstructed } from "./content/colosseum/js/LosWaveUrl";
 import { formatWaveTime } from "./content/colosseum/js/WaveTimer";
 
 declare const __OSRS_CACHE_RENDER_MANIFEST_URL__: string;
@@ -171,7 +171,7 @@ function WaveStartModal({ region }: { region: WavesRegion }) {
     region.getImportedReinforcements,
     region.getImportedReinforcements,
   );
-  const imported = region.isLosWaveImport();
+  const imported = region.isPreconstructedWave();
 
   const waveLabels: Record<WaveNumber, string> = {
     1: "Shaman",
@@ -344,9 +344,10 @@ export function ColosseumApp() {
     const region = trainer.region;
     const onPaste = (event: ClipboardEvent) => {
       const imported = decodePastedLosWaveUrl(event.clipboardData?.getData("text/plain") ?? "");
-      if (!imported) return;
+      const wave = imported && losWaveToPreconstructed(imported);
+      if (!wave) return;
       event.preventDefault();
-      region.importLosWave(imported);
+      region.importPreconstructedWave(wave);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);

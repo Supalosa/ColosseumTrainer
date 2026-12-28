@@ -1,3 +1,5 @@
+import type { PreconstructedNpc, PreconstructedWave } from "./PreconstructedWave";
+
 export type LosMobSpec = { x: number; y: number; type: number; extra: string | null };
 
 export type LosWaveImport = {
@@ -40,4 +42,29 @@ export function decodePastedLosWaveUrl(text: string): LosWaveImport | null {
 /** The trainer map is the solver map translated by (+10, +9). */
 export function translateLosCoordinate(coordinate: { x: number; y: number }) {
   return { x: coordinate.x + 10, y: coordinate.y + 9 };
+}
+
+const LOS_NPC_TYPES: Record<number, PreconstructedNpc["type"]> = {
+  1: "serpent-shaman",
+  2: "javelin-colossus",
+  3: "jaguar-warrior",
+  4: "manticore",
+  5: "minotaur",
+  6: "shockwave-colossus",
+  7: "serpent-shaman", // a reinforcement shaman
+};
+
+/** The trainer wave for an LOS spawn, or null when it names an NPC the trainer lacks. */
+export function losWaveToPreconstructed(imported: LosWaveImport): PreconstructedWave | null {
+  const npcs: PreconstructedNpc[] = [];
+  for (const mob of imported.mobs) {
+    const type = LOS_NPC_TYPES[mob.type];
+    if (!type) return null;
+    npcs.push({ type, ...translateLosCoordinate(mob), attackPattern: type === "manticore" ? mob.extra : null });
+  }
+  return {
+    npcs,
+    player: imported.player ? translateLosCoordinate(imported.player) : null,
+    countdown: imported.fromWaveStart,
+  };
 }

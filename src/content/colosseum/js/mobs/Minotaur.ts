@@ -23,6 +23,8 @@ export enum MinotaurAnimations {
 // Captured: a heal followed by its first melee ten ticks later, while the
 // player stood in reach from the ninth tick.
 const HEAL_DELAY = 10;
+// Centre to centre, as in Supalosa/osrs-colosseum's MINOTAUR_HEAL_RANGE.
+const HEAL_RANGE = 7;
 
 export class Minotaur extends Mob {
   static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.minotaur.id;
@@ -92,7 +94,7 @@ export class Minotaur extends Mob {
           ally.currentStats.hitpoint * 4 >= ally.stats.hitpoint * 3) continue;
       const middle = Math.floor(ally.size / 2);
       const tx = ally.location.x + middle, ty = ally.location.y - middle;
-      if (!LineOfSight.hasLineOfSight(this.region, x, y, tx, ty, 1, 6)) continue;
+      if (!LineOfSight.hasLineOfSight(this.region, x, y, tx, ty, 1, HEAL_RANGE)) continue;
       ally.currentStats.hitpoint = ally.stats.hitpoint;
       this.didAttack(MinotaurAnimations.Heal);
       // A heal holds its next action, melee or heal, for two attack cycles.

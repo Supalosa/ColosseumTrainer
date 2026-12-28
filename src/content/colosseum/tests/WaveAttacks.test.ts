@@ -43,11 +43,11 @@ describe("Colosseum attack timing", () => {
   });
 
   test.each([
-    [17, 74, 4, 10, true],  // six centre-to-centre
-    [18, 74, 4, 10, false], // nearest edge is six, centre is seven
-    [17, 75, 4, 10, false],
-    [17, 74, 10, 8, false], // northwest corner
-    [17, 74, 14, 12, false], // southeast corner
+    [18, 74, 4, 10, true],  // seven centre-to-centre
+    [19, 74, 4, 10, false], // nearest edge is seven, centre is eight
+    [18, 75, 4, 10, false],
+    [18, 74, 10, 8, false], // northwest corner
+    [18, 74, 14, 12, false], // southeast corner
   ] as const)("Minotaur heal at ally x=%i, hp=%i, player=(%i,%i)", (x, hp, px, py, heals) => {
     player.setLocation({ x: px, y: py });
     const minotaur = new Minotaur(region, { x: 11, y: 11 }, { aggro: player });

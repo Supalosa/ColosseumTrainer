@@ -10,7 +10,7 @@ export type PreconstructedWave = {
   player: { x: number; y: number } | null;
   /** Spawn after the five-tick wave-start countdown, with the Fremennik warband, instead of instantly. */
   countdown: boolean;
-  /** Who joins after the usual delay. Without it, the reinforcements of the wave whose opening lineup this is. */
+  /** Who joins after the usual delay. Without it, a countdown wave gets those of the wave it opens, and others none. */
   reinforcements?: PreconstructedReinforcements;
 };
 

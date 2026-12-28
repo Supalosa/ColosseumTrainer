@@ -319,11 +319,12 @@ export class WavesRegion extends ColosseumRegion {
     this.reset();
   }
 
-  /** Start this wave instead of the selected one, with its own reinforcements or those of the wave it matches. */
+  /** Start this wave instead of the selected one, with its own reinforcements or those of the wave it opens. */
   protected usePreconstructedWave(wave: PreconstructedWave | null) {
     this.preconstructedWave = wave;
+    // Only a wave-start layout matches a wave. A mid-fight snapshot gets none unless chosen.
     this.importedReinforcements = !wave ? "none"
-      : wave.reinforcements ?? reinforcementsForWave(waveForPreconstructed(wave.npcs));
+      : wave.reinforcements ?? (wave.countdown ? reinforcementsForWave(waveForPreconstructed(wave.npcs)) : "none");
   }
 
   setImportedReinforcements(reinforcements: ImportedReinforcements) {

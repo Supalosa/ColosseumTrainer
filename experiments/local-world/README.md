@@ -12,8 +12,8 @@ binary updates. See `simulation/worker-harness.cjs` for an example.
 A Start message (`{wave}`) can carry `preconstructed`, a
 `PreconstructedWave` with fixed NPCs, player tile and countdown, to spawn
 those instead of the wave's lineup. An invalid one starts the selected wave.
-Its `reinforcements`, when absent, are those of the wave whose opening
-lineup it matches.
+Without `reinforcements`, a countdown wave gets those of the wave whose
+opening lineup it matches, and others get none.
 Run `npm run test:worker` to build and exercise the protocol without Java.
 
 Pass a different output directory with `npm run build:worker -- /path/to/out`.

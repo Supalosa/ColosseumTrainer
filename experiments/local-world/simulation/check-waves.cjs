@@ -94,25 +94,25 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   fallback.send({wave:1,preconstructed:{player:null,countdown:false,npcs:[{type:'dragon',x:21,y:20,attackPattern:null}]}})
   for (let i=0; i<5; i++) fallback.step()
   assert.deepEqual(fallback.step().mobs.map(m=>m.id).sort(),[12811,12814,12815,12816])
-  // The lineup names its wave, whose reinforcements follow: a lone shaman
-  // opens wave 1, so a jaguar joins after the usual delay even with wave 10
-  // selected.
-  // Protect from Magic keeps the player alive until they arrive.
-  const lone = require('./worker-harness.cjs')('?desktop&waves')
-  lone.send({prayer:21})
-  lone.send({wave:10,preconstructed:{player:null,countdown:false,npcs:[{type:'serpent-shaman',x:24,y:20,attackPattern:null}]}})
-  lone.step()
-  let ticks = 0, joined = lone.step()
-  assert.deepEqual(joined.mobs.map(m=>m.id),[12811])
-  while (joined.mobs.length === 1) { assert(++ticks < 80); joined = lone.step() }
-  assert.deepEqual([ticks,joined.mobs.map(m=>m.id).sort()],[66,[12810,12811]])
-  // A wave that names its reinforcements overrides the match.
-  const chosen = require('./worker-harness.cjs')('?desktop&waves')
-  chosen.send({prayer:21})
-  chosen.send({wave:10,preconstructed:{player:null,countdown:false,reinforcements:'none',
-    npcs:[{type:'serpent-shaman',x:24,y:20,attackPattern:null}]}})
-  for (let i=0; i<70; i++) chosen.step()
-  assert.deepEqual(chosen.step().mobs.map(m=>m.id),[12811])
+  // A wave-start layout names its wave, whose reinforcements follow: a lone
+  // shaman opens wave 1, so a jaguar joins after the usual delay even with
+  // wave 10 selected. A mid-fight snapshot gets none unless it names some.
+  // Protect from Magic and missed rolls keep the player alive meanwhile.
+  const joins = (preconstructed, expected) => {
+    const world = require('./worker-harness.cjs')('?desktop&waves')
+    world.math.random = () => 0.999
+    world.send({prayer:21})
+    world.send({wave:10,preconstructed:{player:null,
+      npcs:[{type:'serpent-shaman',x:24,y:20,attackPattern:null}],...preconstructed}})
+    let frame = world.step(), ticks = 0
+    while (!frame.mobs.length) frame = world.step()
+    const spawned = frame.mobs.length
+    while (frame.mobs.length === spawned && ticks < 80) { ticks++; frame = world.step() }
+    assert.deepEqual([ticks,frame.mobs.map(m=>m.id).filter(id=>id===12810)],expected)
+  }
+  joins({countdown:true},[66,[12810]])
+  joins({countdown:false},[80,[]])
+  joins({countdown:false,reinforcements:'jaguar'},[66,[12810]])
 }
 
 // Thrust through two Fremenniks with the third just off the line.

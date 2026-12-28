@@ -61,6 +61,9 @@ class DesktopWavesRegion extends WavesRegion {
   solarFlare = 0
 
   override postTick() {
+    // A cleared wave stays live for the player. Its clock and reinforcement
+    // countdown stop, so a late reinforcement never reopens it.
+    if (this.phase === 'cleared') return
     super.postTick()
     const spawnTick = this.getSelectedWave() === 12 ? 3 : 0
     if (!this.solarFlare || this.phase !== 'active' || this.getWaveTick() !== spawnTick) return

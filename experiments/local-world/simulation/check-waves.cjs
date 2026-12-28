@@ -386,8 +386,15 @@ assert.deepEqual([berserker,archer,mage].map(m=>hits.get(m.index)),[[[48]],[[50]
 // The second claw special is left over when the first finishes the shaman.
 assert(state.special<=50)
 assert.equal(state.phase,3)
-assert.equal(step().phase,3)
-assert.equal(start(2).mobs.length,5)
+// The cleared arena stays live, and the next wave keeps its switches and HP.
+const carried = state.hp
+state = step({equip:slot(state,27610),item:27610})
+assert.deepEqual([state.phase,equipment(state,3)],[3,27610])
+send({wave:2})
+for (let i=0; i<5; i++) assert.equal(step().phase,1)
+state = step()
+assert.deepEqual([state.wave,state.mobs.length,equipment(state,3)],[2,5,27610])
+assert(state.hp>=carried && state.hp<=carried+1) // at most one regen tick
 
 // Both possible prayer orders. The second manticore holds its charged
 // graphics for five extra ticks while the first one fires.

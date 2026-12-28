@@ -51,7 +51,7 @@ const desktop = params.has('desktop')
 let waves:ReturnType<typeof createWaveRegion> | undefined
 const resume = self.nativeSession?.resume
 let reset = false
-function prepareWave(number:number, south=false, aggressive=true) {
+function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
   sounds.length = 0
   waves = createWaveRegion(number,south,aggressive)
   const flare = Number(params.get('solarFlare'))
@@ -59,8 +59,19 @@ function prepareWave(number:number, south=false, aggressive=true) {
   waves.world = world
   world.regions[0] = waves
   player = waves.initialiseRegion().player
-  configureDesktopPrayers(player)
-  watchAnimations(player)
+  if (carry) {
+    // After a clear, the same player walks into the next wave with their
+    // gear, stats, prayers, timers and tile, as in a continuous run.
+    waves.removePlayer(player)
+    carry.region = waves
+    carry.interruptCombat()
+    carry.moveTo(carry.location.x,carry.location.y)
+    waves.addPlayer(carry)
+    player = carry
+  } else {
+    configureDesktopPrayers(player)
+    watchAnimations(player)
+  }
   reset = true
 }
 if (desktop && params.has('waves')) {
@@ -118,11 +129,14 @@ self.onmessage = ({data})=>{
   if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 12) {
     const south = data.south === true, aggressive = data.aggressive !== false
     // Preserve switches, potions and prayers set up in the waiting room.
-    if (data.setup || waves?.phase !== 'waiting') prepareWave(data.wave,south,aggressive)
+    // A Start after a clear carries the cleared arena's player into the wave.
+    const carry = !data.setup && waves?.phase === 'cleared' ? player : undefined
+    if (data.setup || waves?.phase !== 'waiting') prepareWave(data.wave,south,aggressive,carry)
     if (!data.setup) waves.start(data.wave,south,aggressive)
     return
   }
-  if (waves && (waves.phase === 'dead' || waves.phase === 'cleared' || player.isDying())) return
+  // A cleared arena stays live for switches, prayers and movement.
+  if (waves && (waves.phase === 'dead' || player.isDying())) return
   if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
   else if(data.target){
     walk(data.target[0],data.target[1])
@@ -141,7 +155,7 @@ const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
 if (!resume) send(login(previous.x,previous.y))
 function tick() {
   const ate = Boolean(player.eats.currentFood)
-  if (!waves || (waves.phase !== 'dead' && waves.phase !== 'cleared')) {
+  if (!waves || waves.phase !== 'dead') {
     if (desktop) {
       advanceTimers(player)
       arceuus(player).advance(player)

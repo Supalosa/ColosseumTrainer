@@ -343,13 +343,8 @@ export class WavesRegion extends ColosseumRegion {
       return;
     }
 
-    if (this.wavePhase === "waiting") {
-      // Player movement is processed before postTick. Refreshing a one-tick
-      // freeze here holds them until the server acknowledges Start, without
-      // pausing the world or preventing camera input.
-      this.players[0].freeze(2);
-      return;
-    }
+    // The player can walk while the wave start modal is open.
+    if (this.wavePhase === "waiting") return;
 
     if (this.wavePhase === "active") {
       if (!this.reinforcementsSpawned && --this.reinforcementTicks <= 0) {

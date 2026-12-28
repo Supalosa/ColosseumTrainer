@@ -327,7 +327,11 @@ const wear = (frame,...items) => { for (const item of items) send({equip:slot(fr
 const near = (a,b,radius) => Math.abs(a.x-b.x)<=radius && Math.abs(a.y-b.y)<=radius
 math.random = Math.random
 send({wave:1,setup:true})
-step({target:[2,-5]})
+// Walk to the start tile on the setup screen. Byte 112 is the movement code.
+send({target:[2,-5]})
+let walking = 0
+while (step().player[112]) assert(++walking<10)
+assert(walking>0)
 state = start(1)
 const [berserker,archer,mage,serpent] = [...warband,shaman].map(id=>state.mobs.find(m=>m.id===id))
 const hits = new Map(state.mobs.map(m=>[m.index,[]]))

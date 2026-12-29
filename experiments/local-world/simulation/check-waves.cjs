@@ -75,6 +75,27 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   assert.deepEqual(floor(restart),placed)
 }
 
+// Taking one of several identical drops leaves the rest. A Take underfoot
+// stops the player, and a gear switch cancels a Take without stopping the run.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  const floor = frame => frame.items.map(({id,x,y})=>[id,x,y])
+  const brew = [6685,1815,3108]
+  for (const drop of [17,18,19]) world.send({drop,item:6685})
+  assert.deepEqual(floor(world.step()),[brew,brew,brew])
+  world.send({target:[2,-5]})
+  assert.deepEqual(floor(world.step({take:[-7,0],item:6685})),[brew,brew])
+  for (let i=0; i<3; i++) world.step()
+  // Each dropped restore marks the player's tile.
+  assert.deepEqual(floor(world.step({drop:21,item:3024})),[brew,brew,[3024,1815,3108]])
+  world.send({target:[-3,0]})
+  for (let i=0; i<3; i++) world.step()
+  world.send({take:[-7,0],item:6685})
+  world.send({equip:8,item:23995})
+  for (let i=0; i<3; i++) world.step()
+  assert.deepEqual(floor(world.step({drop:22,item:3024})),[brew,brew,[3024,1815,3108],[3024,1815,3108]])
+}
+
 // A preconstructed wave spawns its own NPCs where it places them, after
 // moving the player to its tile, instead of the selected wave's lineup.
 {

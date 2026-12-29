@@ -10,7 +10,7 @@ import {GraphicsObject} from './sol'
 import {effects} from './effects'
 import {serpentEndCycle} from '../../../src/content/colosseum/js/mobs/SerpentShaman'
 import {shockwaveEndCycle} from '../../../src/content/colosseum/js/mobs/ShockwaveColossus'
-import {sound,SoundCache} from '../headless'
+import {scheduleSound,sound,SoundCache} from '../headless'
 import {COLOSSEUM_ASSETS} from '../../../src/assets'
 import {Manticore} from '../../../../osrs-sdk/src/content/mobs/Manticore'
 import type {Mob} from '../../../../osrs-sdk/src/sdk/Mob'
@@ -122,24 +122,34 @@ function shots(player:Player) {
   // launched graphics once, leaving its hit resolution queues intact.
   for (const {projectile:p,startLocation} of player.region.projectileGraphics.splice(0)) {
     const v = p.options.visuals
-    if (v.projectileSound) SoundCache.play(v.projectileSound)
     // Revision 243 sends one sound 2524 on the swing tick. The SDK
     // attaches it to all three damage rolls, even on the same target.
     if (p.options.sound && !(scythePlayed && p.weapon instanceof ScytheOfVitur)) {
       SoundCache.play(p.options.sound)
       if (p.weapon instanceof ScytheOfVitur) scythePlayed = true
     }
-    if (v.hidden || !v.spotAnim) continue
     // Keep visual launch timing separate from the SDK's damage tick.
     let start = v.startCycleOffset ?? (v.visualDelayTicks ?? 0)*30
+    if (v.projectileSound) scheduleSound(()=>SoundCache.play(v.projectileSound!),start*20)
+    if (v.hidden || !v.spotAnim) continue
     let end = v.endCycleOffset ?? p.totalDelay*30 - (v.hitEarlyCycleOffset ?? (v.visualHitEarlyTicks ?? 0)*30)
+    if (v.impactSound) scheduleSound(()=>SoundCache.play(v.impactSound!),end*20)
     const sfx = COLOSSEUM_ASSETS.sounds
     const gfx = COLOSSEUM_ASSETS.spotAnims
     // Protection can zero the damage of an accurate cast without suppressing its impact.
     const accurate = p.weapon?.lastHitHit
     let impact = 0
     switch (v.spotAnim.id) {
-      case 2126: start = 56; break
+      case 1272: impact = 157; break
+      case 2126:
+        start = 56
+        // Traced from 85 Tumeken's shadow hits. No misses were recorded.
+        if (accurate) {
+          end = 72 + 10*p.distance
+          impact = 2127
+          sound(1460,end)
+        }
+        break
       case gfx.fremennikSeerProjectile.id:
         sound(sfx.fremennikSeerCast.id)
         if (accurate) impact = gfx.fremennikSeerImpact.id

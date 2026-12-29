@@ -106,24 +106,32 @@ export class JavelinColossus extends Mob {
     if (!target || target.isDying()) return false;
     if (++this.attacks % 5 !== 0) return super.attack();
 
-    // The warning follows the launch by three ticks. Lock the tile then,
-    // even if the player moves or the thrower dies before the explosion.
+    // Traced: lock the tile two ticks after the launch, before the player moves,
+    // and show the warning one tick later. A death animation by the lock tick
+    // cancels the attack. One on the warning tick still cancels the explosion,
+    // because the thrower is removed before it.
     const gfx = COLOSSEUM_ASSETS.spotAnims;
-    let tile: { x: number; y: number; z: number };
+    let tile: { x: number; y: number; z: number } | undefined;
     const graphic = (id: number, delay: number) => {
       this.region.addProjectile(new Projectile(null, 0, this, tile, "typeless", {
         visuals: { spotAnim: { id }, startCycleOffset: delay, endCycleOffset: delay + 1 },
       }));
     };
     DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
+      // The death animation starts one tick after the countdown does.
+      if (this.dying !== -1 && this.dying < this.deathAnimationLength) return;
       tile = { ...target.location, z: 0 };
+    }, 2));
+    DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
+      if (!tile) return;
       graphic(gfx.javelinArtilleryTarget.id, 30);
       graphic(gfx.javelinColossusArtillerySpear.id, 30);
     }, 3));
     DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
+      if (!tile || !this.region.mobs.includes(this)) return;
       graphic(gfx.javelinColossusArtilleryExplosion.id, 0);
       if (target.location.x === tile.x && target.location.y === tile.y && !target.isDying()) {
-        target.addProjectile(new Projectile(null, Math.floor(Random.get() * 41), this, target,
+        target.addProjectile(new Projectile(null, 20 + Math.floor(Random.get() * 26), this, target,
           "typeless", { visuals: { hidden: true } }));
       }
     }, 6));

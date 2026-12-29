@@ -393,7 +393,7 @@ for (let t=1; t<=29; t++) {
   const frame = step()
   const ranger = frame.mobs.find(m=>m.id===javelin)
   if (t>=3 && t%5===3) assert.equal(ranger.animation,t===23 ? 10893 : 10892)
-  assert.equal(frame.hp,t===29 ? 59 : 99)
+  assert.equal(frame.hp,t===29 ? 54 : 99)
 }
 
 // A shorter approach allows the initial Seer and Archer slots. Accurate

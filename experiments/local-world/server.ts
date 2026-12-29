@@ -161,8 +161,8 @@ function beginTutorial(tutorial:Tutorial) {
   runner = startTutorial(tutorial,waves!,tutorialPause)
 }
 
-function walk(x:number,z:number) {
-  if (self.walkable(x,z)) return player.moveTo(x+24,z+24)
+function walk(x:number,z:number,invertRun:boolean) {
+  if (self.walkable(x,z)) return player.moveTo(x+24,z+24,invertRun)
   if (!Number.isInteger(x) || !Number.isInteger(z) || !self.pillar(x,z)) return
   // Resolve blocked clicks by distance to the requested tile, then shortest
   // route. A 3x3 pillar always has a free edge within two tiles.
@@ -172,7 +172,7 @@ function walk(x:number,z:number) {
       .map(([dx,dz]) => ({x:x+dx+24,y:z+dz+24}))
     if (!candidates.length) continue
     const {destination} = Pathing.constructPaths(player.region,player.location,candidates)
-    if (destination) return player.moveTo(destination.x,destination.y)
+    if (destination) return player.moveTo(destination.x,destination.y,invertRun)
   }
 }
 
@@ -216,7 +216,7 @@ self.onmessage = ({data})=>{
   if (waves && (waves.phase === 'dead' || player.isDying())) return
   if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
   else if(data.target){
-    walk(data.target[0],data.target[1])
+    walk(data.target[0],data.target[1],data.invertRun === true)
   } else if(data==='hit') player.currentStats.hitpoint = Math.max(1,player.currentStats.hitpoint-12)
   else if(desktop) desktopAction(player,data)
   else if(data==='heal') player.inventory.find(Boolean)?.inventoryLeftClick(player)

@@ -140,6 +140,26 @@ for (const slot of [0,1,2,3,4,7,9,10,12,13]) {
   assert.equal(equipment(worn,slot),item)
 }
 
+// invertRun walks a runner's path, or runs a walker's, without changing the toggle (the second last byte).
+{
+  const world = require('./worker-harness.cjs')()
+  const move = data => {
+    const {player} = world.step(data)
+    // Two-tile steps set 0xe0 with the direction. One-tile steps are 0x80 to 0x9f.
+    return [player[112] >= 0xe0 ? 2 : 1, player.at(-2)]
+  }
+  assert.deepEqual(move({target:[2,2],invertRun:true}),[2,0])
+  assert.deepEqual(move(),[2,0])
+  assert.deepEqual(move({target:[2,-6]}),[1,0])
+  assert.deepEqual(move({run:true}),[2,1])
+  world.step({target:[2,-6]})
+  for (let i=0;i<4;i++) world.step()
+  assert.deepEqual(move({target:[2,6],invertRun:true}),[1,1])
+  assert.deepEqual(move({eat:0}),[1,1])
+  assert.deepEqual(move(),[1,1])
+  assert.deepEqual(move({target:[2,6]}),[2,1])
+}
+
 // A running player may also change appearance and eat in the same tick.
 send({run:true})
 send({equip:4,item:23995})

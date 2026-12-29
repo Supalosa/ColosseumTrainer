@@ -9,6 +9,10 @@ Deploy `out/server.js` and `out/arena.js` together. The worker imports
 `arena.js` relative to its URL. Start it with `server.js?desktop&waves`
 for the wave simulation. The worker handles client actions and emits
 binary updates. See `simulation/worker-harness.cjs` for an example.
+
+A walk message (`{target: [x, z]}`) can carry `invertRun: true` to walk that
+path while run is on, or run it while run is off. The toggle stays as it is.
+
 A Start message (`{wave}`) can carry `preconstructed`, a
 `PreconstructedWave` with fixed NPCs, player tile and countdown, to spawn
 those instead of the wave's lineup. An invalid one starts the selected wave.

@@ -22,6 +22,8 @@
 - Manticore `ur` means “uncharged, but style known”. The SDK now stores a
   preselected style separately; when the manticore performs normal style
   selection it adopts that preselection, with an initial attack delay of 10.
+- Manticore `u` alone means “uncharged, style undecided”. It spawns like a
+  regular wave's manticore and picks its style on first line of sight.
 - A `_ws` import's reinforcements default to those of the wave whose opening
   lineup it matches. See Reinforcements.
 

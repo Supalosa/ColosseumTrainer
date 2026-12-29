@@ -37,6 +37,30 @@ describe("LOS wave URLs", () => {
     expect(losWaveToPreconstructed(decodeLosWaveUrl(new URL("https://los.colosim.com/?11119."))!)).toBeNull();
   });
 
+  test("keeps uncharged manticores from a wave start without a player tile", () => {
+    const wave = losWaveToPreconstructed(decodePastedLosWaveUrl("https://los.colosim.com/?17094u.13144u.#_ws")!);
+
+    expect(wave).toEqual({
+      npcs: [
+        { type: "manticore", x: 27, y: 18, attackPattern: "u" },
+        { type: "manticore", x: 23, y: 23, attackPattern: "u" },
+      ],
+      player: null,
+      countdown: true,
+    });
+    expect(readPreconstructedWave(wave)).toEqual(wave);
+  });
+
+  test.each(["r", "m", "Mrm", "u", "ur", "um", "uMrm"])("reads manticore order %s", (attackPattern) => {
+    const wave = { npcs: [{ type: "manticore", x: 21, y: 20, attackPattern }], player: null, countdown: true };
+    expect(readPreconstructedWave(wave)).toEqual(wave);
+  });
+
+  test.each(["", "uu", "ru", "q", "uq", "rm"])("rejects manticore order \"%s\"", (attackPattern) => {
+    const wave = { npcs: [{ type: "manticore", x: 21, y: 20, attackPattern }], player: null, countdown: true };
+    expect(readPreconstructedWave(wave)).toBeNull();
+  });
+
   test("accepts pasted Colosim LOS URLs", () => {
     expect(decodePastedLosWaveUrl("  https://los.colosim.com/?11114r#2822_ws  ")).toEqual({
       mobs: [{ x: 11, y: 11, type: 4, extra: "r" }],

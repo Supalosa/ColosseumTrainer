@@ -30,7 +30,10 @@ export type PreconstructedNpc = {
   type: (typeof PRECONSTRUCTED_NPC_TYPES)[number];
   x: number;
   y: number;
-  /** A manticore's orb order, as Manticore.setAttackPattern takes it, such as "r" or "uMrm". */
+  /**
+   * A manticore's orb order, as Manticore.setAttackPattern takes it, such as "r" or "uMrm".
+   * "u" or null spawns it uncharged with its order undecided.
+   */
   attackPattern: string | null;
   /** Hitpoints it spawns with, out of its usual maximum. */
   hp?: number;
@@ -58,7 +61,7 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
     if (!point(npc)) return null;
     const { type, attackPattern } = npc as Record<string, unknown>;
     if (!PRECONSTRUCTED_NPC_TYPES.includes(type as PreconstructedNpc["type"])) return null;
-    if (attackPattern !== null && (typeof attackPattern !== "string" || !/^u?(r|m|[rmM]{3})$/.test(attackPattern)))
+    if (attackPattern !== null && (typeof attackPattern !== "string" || !/^(u|u?(r|m|[rmM]{3}))$/.test(attackPattern)))
       return null;
     result.push({ type: type as PreconstructedNpc["type"], x: npc.x, y: npc.y, attackPattern: attackPattern as string | null });
   }

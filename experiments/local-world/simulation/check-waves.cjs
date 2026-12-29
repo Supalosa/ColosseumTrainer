@@ -89,6 +89,27 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   frame = world.step()
   assert.equal(frame.phase,2)
   assert.deepEqual(frame.mobs.map(m=>[m.id,m.x,m.y]),[[12818,1819,3112],[12811,1822,3112],[12817,1819,3115]])
+  // Uncharged manticores keep their tiles and show no orbs until they pick an
+  // order, as in a regular wave. Charged ones show all three on the next tick.
+  const orbs = attackPattern => {
+    const world = require('./worker-harness.cjs')('?desktop&waves')
+    world.math.random = () => 0.999
+    world.send({prayer:21})
+    world.send({wave:10,preconstructed:{player:null,countdown:true,reinforcements:'none',npcs:[
+      {type:'manticore',x:27,y:18,attackPattern}, {type:'manticore',x:23,y:23,attackPattern}]}})
+    let frame = world.step()
+    while (!frame.mobs.length) frame = world.step()
+    const pair = () => frame.mobs.filter(m=>m.id===12818)
+    assert.deepEqual(pair().map(m=>[m.x,m.y]),[[1825,3114],[1821,3109]])
+    assert.equal(frame.mobs.length,5) // and the warband
+    const first = [null,null]
+    for (let tick=0; first.includes(null) && tick<30; tick++, frame = world.step())
+      pair().forEach((m,i) => { if (first[i]===null && m.orbs.some(id=>id>0)) first[i] = [tick,m.orbs.filter(id=>id>0).length] })
+    return first
+  }
+  assert.deepEqual(orbs('u'),[[8,1],[8,1]])
+  assert.deepEqual(orbs('ur'),[[15,1],[15,1]])
+  assert.deepEqual(orbs('r'),[[1,3],[1,3]])
   // An invalid one starts the selected wave rather than a broken spawn.
   const fallback = require('./worker-harness.cjs')('?desktop&waves')
   fallback.send({wave:1,preconstructed:{player:null,countdown:false,npcs:[{type:'dragon',x:21,y:20,attackPattern:null}]}})

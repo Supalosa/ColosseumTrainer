@@ -1,3 +1,4 @@
+import './simulation/random' // first, to seed rolls made while modules load
 import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'

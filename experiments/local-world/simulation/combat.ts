@@ -23,6 +23,11 @@ const firstFlareIndex = 32000
 const byIndex = new Map<number,Mob>()
 const indices = new WeakMap<Unit,number>()
 let nextIndex = 1
+/** Number NPCs from 1 again. Each attempt starts with no NPCs on the client. */
+export function resetIndices() {
+  byIndex.clear()
+  nextIndex = 1
+}
 const animations = new WeakMap<Unit,number>()
 
 const weaponSpots = new WeakMap<Unit,number>()

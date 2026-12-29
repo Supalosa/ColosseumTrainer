@@ -188,6 +188,12 @@ const prayers = [
 let previousOverhead:number|undefined
 let previousTarget = -1
 let previousEquipment:number[] = []
+/** Send appearance and target again on the next frame, as after login. */
+export function resetAppearance() {
+  previousOverhead = undefined
+  previousTarget = -1
+  previousEquipment = []
+}
 export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=false):Uint8Array {
   let flags = 0
   for (const prayer of player.prayerController.activePrayers()) {

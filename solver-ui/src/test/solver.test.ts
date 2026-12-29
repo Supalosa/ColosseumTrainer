@@ -3,7 +3,7 @@ import { frames } from "../../../src/solver/frames";
 import { Simulation, WANDER } from "../../../src/solver/engine";
 import type { Action } from "../../../src/solver/engine";
 import { fromLosPoint, toLosPoint } from "../../../src/solver/losUrl";
-import { solve } from "../../../src/solver/solver";
+import { replay, solve } from "../../../src/solver/solver";
 import { getArena } from "../../../src/solver/arena";
 import { LineOfSight } from "../lineOfSight";
 import type { Playback } from "../overlay";
@@ -57,6 +57,23 @@ describe("solving what is on the board", () => {
     los.goals.set(east, [13, 11]);
     los.goals.set(west, [11, 11]);
     expect(solveBoard(los, { goal: "tiles", holds: false })).toEqual([11, 6]);
+  });
+
+  test("a full inventory keeps the item, and each click on it keeps the NPC still", () => {
+    // Beside a javelin, with an item under it.
+    const los = board("https://los.colosim.com/?14102.20202.#2571");
+    los.items = [[15, 9]];
+    los.goalPlayer = [15, 9];
+    const problem = buildProblem(los, { ...DEFAULT_SETTINGS, goal: "tiles", fullInventory: true });
+    const take: Action = { type: "take", item: 0 };
+    const actions: Action[] = [{ type: "attack", mob: 0 }, take, take, take, take, take];
+    const played = frames(problem, replay(problem, actions));
+    expect(played[6]).toMatchObject({ player: { x: 15, y: 9 }, items: [{ x: 15, y: 9 }], redX: true });
+    expect(played[6].mobs[0]).toMatchObject({ x: 14, y: 10 });
+    expectSameTicks(los, { frames: played });
+    // Once it is no longer clicked, the NPC can step off.
+    expect(() => replay(problem, [...actions, null])).toThrow("move randomly");
+    expect(() => replay({ ...problem, fullInventory: false }, actions)).toThrow("No such item");
   });
 
   test("solving starts from the layout, however far it was stepped", () => {

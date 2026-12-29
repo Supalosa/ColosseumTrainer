@@ -349,6 +349,16 @@ export function SolverPanel({ los, ui, notify }: { los: LineOfSight; ui: Ui; not
             />
             Minotaur never heals
           </label>
+          <label title="Items stay on the floor, so clicking one every tick keeps an NPC still">
+            <input
+              id="full-inventory"
+              type="checkbox"
+              disabled={los.items.length === 0}
+              checked={settings.fullInventory}
+              onChange={(e) => change({ fullInventory: e.target.checked })}
+            />
+            Full inventory
+          </label>
           <label>
             <input
               id="holds"

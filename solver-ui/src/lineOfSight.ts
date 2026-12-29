@@ -230,9 +230,9 @@ export class LineOfSight {
     const place = ({ x, y }: { x: number; y: number }) => (this.selected = [x, y]);
     place(frames[0].player);
     for (let t = 1; t <= tick; t++) {
-      const { player, action, via } = frames[t];
+      const { player, action, via, redX } = frames[t];
       if (action?.type === "attack") this.redX = this.mobs[action.mob];
-      this.simulateTick(action ? action.type !== "walk" : undefined);
+      this.simulateTick(redX);
       place(player);
       this.movePlayer(via);
     }
@@ -1220,11 +1220,8 @@ export class LineOfSight {
     }
   }
 
-  private redXActive = true;
-
-  /** One NPC tick, reacting to where the player now is. A walk click makes the red-x inactive. */
-  private simulateTick(redXActive = this.redXActive) {
-    this.redXActive = redXActive;
+  /** One NPC tick, reacting to where the player now is. The red-x only holds while the player is busy. */
+  private simulateTick(redXActive: boolean) {
     this.movePlayer();
 
     if (this.mode == 0 && this.mobs.length > 0) {
@@ -1233,7 +1230,7 @@ export class LineOfSight {
       const canGainLos = this.fromWaveStart ? this.tickCount > 1 : true;
 
       // Move all mobs
-      this.moveMobs(canMove, canGainLos, this.redXActive);
+      this.moveMobs(canMove, canGainLos, redXActive);
 
       // Handle manticore charging
       this.handleManticoreCharging(canAttack);
@@ -1359,7 +1356,6 @@ export class LineOfSight {
     this.clip = null;
     this.lastPlayer = null;
     this.redX = null;
-    this.redXActive = true;
   }
 
   public setMode(m: number, extra?: MobExtra, initPosition: boolean = false) {

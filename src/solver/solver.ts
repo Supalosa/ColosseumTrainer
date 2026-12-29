@@ -30,6 +30,8 @@ export type Problem = {
   goal: Goal;
   /** Ground items that can be clicked to red-x. */
   items?: Point[];
+  /** Pickups fail and leave the item, so it can be clicked again and again. */
+  fullInventory?: boolean;
   /** Let the solver choose where this many ground items lie. */
   freeItems?: number;
   /**
@@ -164,7 +166,7 @@ type Label = {
 };
 /**
  * One tick's outcome: the move taken, then the items left and red-x hold after it.
- * `consumed` is the item picked up on this tick, or -1.
+ * `consumed` is the item whose pickup finished on this tick, or -1.
  */
 type Edge = Choice & { label: Label };
 type Finish = Edge & { intents: Uint32Array; ticks: number; clicks: number };
@@ -186,9 +188,8 @@ const INVALID = -1;
  * on a solution and works out the fewest clicks, tracking the player's possible
  * intents (destination tile, NPC being attacked, or item) as a bitset.
  *
- * The hold is 0 for none, 1+i while NPC i is the last one red-x'd, or 1+n+i when
- * the player is also resting on a picked up item, which keeps the red-x active. It is dropped as soon as it
- * can no longer matter.
+ * The hold is 0 for none, or 1+i while NPC i is the last one attacked, which running
+ * to an item holds. It is dropped once there are no items left.
  *
  * With `attackEvery` a node also holds the attack phase: 1..speed is the number of
  * ticks until the next attack is due, and speed+1..2*speed the same for the first
@@ -229,6 +230,7 @@ class Search {
   private readonly choiceItems: number[] = [];
   private readonly choiceHold: number[] = [];
   private readonly choicePhase: number[] = [];
+  private readonly choiceConsumed: number[] = [];
   private choiceCount = 0;
   private readonly shiftSets = new Map<number, Uint32Array>();
   private readonly weaponSpeed: number;
@@ -252,7 +254,7 @@ class Search {
     this.mobStates = new InternTable(Math.max(1, n));
     this.scratch = new Int32Array(Math.max(1, n));
     this.punched = new Int32Array(Math.max(1, n));
-    this.words = Math.ceil((arena.count + n + MAX_ITEMS + 1) / 32);
+    this.words = Math.ceil((arena.count + n + MAX_ITEMS) / 32);
     this.deadline = startedAt + (problem.timeLimitMs ?? 30_000);
     this.maxNodes = problem.maxNodes ?? 8_000_000;
 
@@ -339,10 +341,6 @@ class Search {
     }
     if (speed === 0) return Math.max(0, left - 1);
     return left === 1 || left === speed + 1 ? INVALID : (left - 1) | wounded;
-  }
-  /** Intent bit for a player who picked up an item and stopped, red-x still held. */
-  private get idleIntent() {
-    return this.engine.arena.count + this.engine.n + MAX_ITEMS;
   }
 
   /** Fewest ticks any solution could take. */
@@ -593,7 +591,7 @@ class Search {
     const cover = this.cover.data[node];
     const left = this.itemsOf(node);
     const hold = this.holdOf(node);
-    const held = hold === 0 ? -1 : (hold - 1) % n;
+    const held = hold - 1;
     const idlePhase = this.nextPhase(this.phaseOf(node), -1);
     this.choiceCount = 0;
     if (cover === MULTIPLE) return 0; // Only one NPC can be held; the others wander.
@@ -612,18 +610,13 @@ class Search {
     for (let j = 0; j < this.items.length; j++) {
       if ((left & (1 << j)) === 0) continue;
       if (this.items[j] === tile) {
-        const after = left & ~(1 << j);
-        this.addChoice(stay, after, this.idleHold(held, after, cover), idlePhase);
+        const after = this.problem.fullInventory ? left : left & ~(1 << j);
+        this.addChoice(stay, after, after ? held + 1 : 0, idlePhase, j);
       } else if (held >= 0) {
         this.addChoice(arena.moveOf[tile * arena.count + this.items[j]], left, held + 1, idlePhase);
       }
     }
-    if (hold > n) this.addChoice(stay, left, this.idleHold(held, left, cover), idlePhase);
     return this.choiceCount;
-  }
-
-  private idleHold(held: number, items: number, cover: number) {
-    return held >= 0 && (items !== 0 || cover === held) ? 1 + this.engine.n + held : 0;
   }
 
   private addAttack(node: number, mob: number) {
@@ -640,16 +633,17 @@ class Search {
     return this.nextPhase(this.phaseOf(node), this.engine.canHit(mob, state, to) ? mob : -1);
   }
 
-  private addChoice(move: number, items: number, hold: number, phase: number) {
+  private addChoice(move: number, items: number, hold: number, phase: number, consumed = -1) {
     if (phase === INVALID) return;
-    const { choiceMove, choiceItems, choiceHold, choicePhase } = this;
+    const { choiceMove, choiceItems, choiceHold, choicePhase, choiceConsumed } = this;
     for (let c = 0; c < this.choiceCount; c++) {
-      if (choiceHold[c] !== hold || choicePhase[c] !== phase) continue;
+      if (choiceHold[c] !== hold || choicePhase[c] !== phase || choiceConsumed[c] !== consumed) continue;
       if (choiceMove[c] === move && choiceItems[c] === items) return;
     }
     choiceMove[this.choiceCount] = move;
     choiceItems[this.choiceCount] = items;
     choicePhase[this.choiceCount] = phase;
+    choiceConsumed[this.choiceCount] = consumed;
     choiceHold[this.choiceCount++] = hold;
   }
 
@@ -810,7 +804,10 @@ class Search {
     const resting = new Uint32Array(this.words);
     resting[tile >> 5] |= 1 << (tile & 31);
     this.expand(node);
-    if (this.holdOf(node) > n) resting[this.idleIntent >> 5] |= 1 << (this.idleIntent & 31);
+    this.items.forEach((item, j) => {
+      if (item !== tile || (this.itemsOf(node) & (1 << j)) === 0) return;
+      resting[(arena.count + n + j) >> 5] |= 1 << ((arena.count + n + j) & 31);
+    });
     for (let i = 0; i < n; i++) {
       if (arena.moves[tile][this.chase(node, i)].to !== tile) continue;
       resting[(arena.count + i) >> 5] |= 1 << ((arena.count + i) & 31);
@@ -892,8 +889,6 @@ class Search {
           let anyShifted = 0;
           for (let w = 0; w < words; w++) anyKept |= kept[w] = mask[w] & from.intents[w];
           if (from.clicks < maxClicks) {
-            // Being idle is a state to remain in, not something to click.
-            mask[this.idleIntent >> 5] &= ~(1 << (this.idleIntent & 31));
             for (let w = 0; w < words; w++) {
               anyClicked |= clicked[w] = mask[w] & ~shift[w];
               anyShifted |= shifted[w] = mask[w] & shift[w];
@@ -924,10 +919,9 @@ class Search {
             const clicks = from.clicks + cost;
             let intents = byCost[cost];
             if (consumed >= 0) {
-              // Having picked up the item, the player is simply standing on its tile.
+              // The pickup is over, so the player is simply standing on its tile.
               intents = new Uint32Array(words);
-              const standing = hold === 0 ? tile : this.idleIntent;
-              intents[standing >> 5] |= 1 << (standing & 31);
+              intents[tile >> 5] |= 1 << (tile & 31);
             }
             const labels = next.get(to);
             if (!this.isUseful(labels, to, clicks, intents)) continue;
@@ -962,12 +956,13 @@ class Search {
   }
 
   private choices(node: number): Choice[] {
-    const left = this.itemsOf(node);
-    return Array.from({ length: this.choose(node) }, (_, c) => {
-      const items = this.choiceItems[c];
-      const consumed = items === left ? -1 : 31 - Math.clz32(left & ~items);
-      return { move: this.choiceMove[c], items, hold: this.choiceHold[c], phase: this.choicePhase[c], consumed };
-    });
+    return Array.from({ length: this.choose(node) }, (_, c) => ({
+      move: this.choiceMove[c],
+      items: this.choiceItems[c],
+      hold: this.choiceHold[c],
+      phase: this.choicePhase[c],
+      consumed: this.choiceConsumed[c],
+    }));
   }
 
   /** Fill `out` with every intent that produces this outcome from an expanded node. */
@@ -975,8 +970,7 @@ class Search {
     const { arena, n } = this.engine;
     const tile = this.tileOf(node);
     const cover = this.cover.data[node];
-    const before = this.holdOf(node);
-    const held = before === 0 ? -1 : (before - 1) % n;
+    const held = this.holdOf(node) - 1;
     const add = (intent: number) => (out[intent >> 5] |= 1 << (intent & 31));
     out.fill(0);
     if (consumed >= 0) {
@@ -996,9 +990,6 @@ class Search {
         if ((items & (1 << j)) === 0 || this.items[j] === tile) continue;
         if (arena.moveOf[tile * arena.count + this.items[j]] === move) add(arena.count + n + j);
       }
-    }
-    if (before > n && move === arena.moveOf[tile * arena.count + tile] && hold === this.idleHold(held, items, cover)) {
-      add(this.idleIntent);
     }
   }
 
@@ -1026,14 +1017,14 @@ class Search {
       // A fresh click frees us to have held any intent before it.
       if (clicked) intent = this.pickIntent(current.intents, current);
       const via = current.predecessors.find((candidate) => {
-        const { label: from, consumed, hold } = candidate;
+        const { label: from, consumed } = candidate;
         const before = consumed < 0 ? intent : arena.count + n + consumed;
-        if (consumed >= 0 && intent !== (hold === 0 ? this.tileOf(from.node) : this.idleIntent)) return false;
+        if (consumed >= 0 && intent !== this.tileOf(from.node)) return false;
         this.intentsFor(from.node, candidate, scratch);
         if (!has(scratch, before)) return false;
         if (from.clicks === current.clicks) return has(from.intents, before);
         const cost = has(this.shiftIntents(from.node), before) ? 2 : 1;
-        return before !== this.idleIntent && from.clicks + cost === current.clicks;
+        return from.clicks + cost === current.clicks;
       });
       if (!via) throw new Error("Solver invariant broken: label has no matching predecessor");
       if (via.consumed >= 0) intent = arena.count + n + via.consumed;
@@ -1113,7 +1104,7 @@ class Search {
     const tile = this.tileOf(label.node);
     let best = -1;
     let bestRank = Infinity;
-    for (let id = 0; id <= this.idleIntent; id++) {
+    for (let id = 0; id < arena.count + this.engine.n + MAX_ITEMS; id++) {
       if ((intents[id >> 5] & (1 << (id & 31))) === 0) continue;
       const rank = id < arena.count ? arena.rank[tile * arena.count + id] : 0xffff;
       if (rank < bestRank) {
@@ -1143,6 +1134,7 @@ export function replay(problem: Problem, actions: Action[], wander: number[][] =
     problem.playerRange,
     problem.items,
     problem.attackEvery,
+    problem.fullInventory,
   );
   const steps = actions.map((action, t) => {
     // What is under an NPC depends on where it stands when you click.

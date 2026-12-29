@@ -14,6 +14,7 @@ export function frames(problem: Problem, solution: Solution) {
     problem.playerRange,
     solution.items,
     problem.attackEvery,
+    problem.fullInventory,
   );
   const capture = (hit = -1) => {
     const { player, mobs } = simulation.snapshot();
@@ -25,7 +26,7 @@ export function frames(problem: Problem, solution: Solution) {
       items: simulation.itemsLeft().map(toLosPoint),
     };
   };
-  const start = { ...capture(), action: null, via: null, wandered: false, shift: false };
+  const start = { ...capture(), action: null, via: null, wandered: false, shift: false, redX: false };
   return [
     start,
     ...solution.steps.map(({ action, wander, shift }) => {
@@ -37,7 +38,7 @@ export function frames(problem: Problem, solution: Solution) {
             ? { ...action, to: items[action.item] }
             : action;
       const via = simulation.passedThrough < 0 ? null : toLosPoint(arena.point(simulation.passedThrough));
-      return { ...capture(hit), action: shown, via, wandered: !!wander, shift: !!shift };
+      return { ...capture(hit), action: shown, via, wandered: !!wander, shift: !!shift, redX: simulation.redXActive };
     }),
   ];
 }

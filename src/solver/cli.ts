@@ -15,6 +15,7 @@ const USAGE = `Usage: npm run solve -- <start link> [goal link] [options]
   --stack                      all NPCs of the same size end on one tile
   --direct                     fast heuristic for --stack (not proven optimal)
   --items x,y;x,y              ground items available for red-x (link coordinates)
+  --full-inventory             items stay on the floor, so they can be clicked every tick
   --free-items N               let the solver place N ground items
   --settled                    end state must hold without further input
   --overlap A,B,N              NPCs number A and B end up sharing exactly N tiles
@@ -34,7 +35,7 @@ function stackGroups(mobs: MobSpec[]): number[][] {
 function main(argv: string[]) {
   const urls: string[] = [];
   const options: Record<string, string> = {};
-  const switches = ["any-player", "settled", "stack", "direct", "no-heal"];
+  const switches = ["any-player", "settled", "stack", "direct", "no-heal", "full-inventory"];
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith("--")) urls.push(argv[i]);
     else if (switches.includes(argv[i].slice(2))) options[argv[i].slice(2)] = "true";
@@ -53,6 +54,7 @@ function main(argv: string[]) {
     const [x, y] = item.split(",").map(Number);
     return fromLosPoint({ x, y });
   });
+  problem.fullInventory = !!options["full-inventory"];
   problem.goal.maxLos = number("max-los");
   problem.minimise = options.min?.split(",") as Criterion[] | undefined;
   problem.maxTicks = number("max-ticks");

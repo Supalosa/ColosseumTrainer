@@ -12,6 +12,8 @@ Differences from the original board:
 
 - NPC collision follows the game's clip flags, so NPCs can be stacked. Running through an NPC erases its tiles
   until it next tries to move, the red-x'd NPC stays put while you are under it, and any other steps randomly.
+- In a solve, running to an item holds the red-x'd NPC until you pick the item up. With "Full inventory" the item
+  stays, so clicking it every tick keeps holding.
 - Solves are played by the board's own simulation. `src/test/solver.test.ts` checks it against the solver's.
 - There is no video export, and links are always copied as los.colosim.com links.
 

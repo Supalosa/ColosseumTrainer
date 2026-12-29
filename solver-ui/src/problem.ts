@@ -30,6 +30,8 @@ export type Settings = {
   weaponSpeed: number;
   weaponRange: number;
   noHeal: boolean;
+  /** Items cannot be picked up, so they can be clicked every tick. */
+  fullInventory: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   weaponSpeed: 0,
   weaponRange: 1,
   noHeal: false,
+  fullInventory: false,
 };
 
 /** Seconds to search for. Clicks take longer, as every tick count has to be tried. */
@@ -124,6 +127,7 @@ export function buildProblem(los: LineOfSight, settings: Settings): Problem {
     })),
     player: tile(start, "The player"),
     items: los.items.map((item) => tile(item, "An item")),
+    fullInventory: settings.fullInventory,
     goal,
     minimise: [settings.minimise],
     // Trading ticks for clicks is an endless search without a cap.

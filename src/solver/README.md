@@ -49,8 +49,17 @@ NPC are part of the NPC state; they are what makes stacking possible.
   is worth trying by hand: dragging under an NPC can beat going round it.
 - Attacks launched at the player are shown in the output but never optimised.
 
-The ground item rule (clicking an item holds the last red-x'd NPC, even if the
-player has walked since) is not in osrs-sdk, so it is the one rule not tested against the trainer.
+## Red-x
+
+An NPC on top of you stays put while it is the last NPC you attacked and you are still
+attacking or running to a ground item. One item click holds it until the pickup, on the
+tick after you arrive; then it is free to move. With `--full-inventory` the pickup fails
+and the item stays, so clicking it every tick holds the NPC for as long as you like.
+Every one of those clicks is counted. Eating and changing gear also end a red-x, but are
+not modelled.
+
+That the hold ends with the pickup is inferred, not confirmed in game. The published
+osrs-sdk does not have the item part, so parity tests do not cover it.
 
 ## Tests
 

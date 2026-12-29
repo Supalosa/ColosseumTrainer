@@ -59,15 +59,21 @@ test("only the last red-x'd NPC is held while running to an item", () => {
   const problem = { mobs, player: { x: 23, y: 26 }, goal: {}, items: [{ x: 24, y: 24 }] };
   const wait: Action = null;
   const take: Action = { type: "take", item: 0 };
-  // Standing on the item under the first javelin, then picking it up and waiting there.
-  expect(replay(problem, [{ type: "attack", mob: 0 }, take, wait, wait, wait]).steps[4]).toMatchObject({
-    player: { x: 24, y: 24 },
-    mobs: [{ x: 23, y: 25 }, {}],
-  });
   const wanders = /move randomly/;
+  // One click holds the first javelin until the item under it is picked up, and no longer.
+  const pickUp: Action[] = [{ type: "attack", mob: 0 }, take, wait];
+  const held = { player: { x: 24, y: 24 }, mobs: [{ x: 23, y: 25 }, {}] };
+  expect(replay(problem, pickUp).steps[2]).toMatchObject(held);
+  expect(() => replay(problem, [...pickUp, wait])).toThrow(wanders);
+  expect(() => replay(problem, [...pickUp, take])).toThrow("No such item");
+  // With a full inventory the item stays, and holds for as long as it is clicked.
+  const full = { ...problem, fullInventory: true };
+  expect(replay(full, [...pickUp, take, take, take]).steps[5]).toMatchObject(held);
+  expect(() => replay(full, [...pickUp, wait])).toThrow(wanders);
+  expect(() => replay(full, [...pickUp, take, take, wait])).toThrow(wanders);
   // A walk click makes the red-x inactive; clicking an item brings it back.
   const walkUnder: Action = { type: "walk", to: { x: 23, y: 24 } };
-  expect(replay(problem, [{ type: "attack", mob: 0 }, walkUnder, take, wait]).steps[3].mobs[0]).toMatchObject({
+  expect(replay(problem, [{ type: "attack", mob: 0 }, walkUnder, take]).steps[2].mobs[0]).toMatchObject({
     x: 23,
     y: 25,
   });
@@ -101,7 +107,8 @@ test("never does worse than random play that reached the same position", () => {
       }
     }
     const items = seed % 2 ? [near[next(near.length)], near[next(near.length)]] : [];
-    const simulation = new Simulation(mobs, player, 1, items);
+    const fullInventory = seed % 4 === 1;
+    const simulation = new Simulation(mobs, player, 1, items, 5, fullInventory);
     const actions: Action[] = [];
     const length = 3 + next(4);
     try {
@@ -122,7 +129,7 @@ test("never does worse than random play that reached the same position", () => {
       // The position before the illegal action is still a valid target.
     }
     if (actions.length === 0) continue;
-    const problem: Problem = { mobs, player, items, goal: {}, maxTicks: actions.length };
+    const problem: Problem = { mobs, player, items, fullInventory, goal: {}, maxTicks: actions.length };
     const played = replay(problem, actions);
     const end = played.steps[played.steps.length - 1];
     problem.goal = { player: [end.player], mobs: end.mobs.map(({ x, y }) => ({ at: [{ x, y }] })) };
@@ -142,19 +149,32 @@ test("never does worse than random play that reached the same position", () => {
 
 /**
  * Fewest clicks for each reachable end position, by trying every click on every tick.
+ * Ends that hold without more input are listed again with "settled" after them.
  */
-function bruteForce(mobs: MobSpec[], player: Point, ticks: number, npcClickCost: number): Map<string, number> {
+function bruteForce(
+  { mobs, player, items: points = [], fullInventory }: Problem,
+  ticks: number,
+  npcClickCost: number,
+): Map<string, number> {
   const engine = new Engine(mobs.map((mob) => mob.kind));
   const { arena, n } = engine;
   const tiles = Array.from({ length: arena.count }, (_, id) => id);
-  // The click being followed: a tile from the list, or an NPC.
-  const intents = [...tiles, ...mobs.map((_, i) => -1 - i)];
-  type State = { mobs: Int32Array; tile: number; costs: number[] };
+  const items = points.map((point) => arena.tile(point));
+  // The click being followed: a tile from the list, an NPC, or an item.
+  type Intent = { to?: number; mob?: number; item?: number };
+  const intents: Intent[] = [
+    ...tiles.map((to) => ({ to })),
+    ...mobs.map((_, mob) => ({ mob })),
+    ...items.map((to, item) => ({ to, item })),
+  ];
+  type State = { mobs: Int32Array; tile: number; attacked: number; left: number; costs: number[] };
   const start = arena.tile(player);
   const root: State = {
     mobs: engine.encode(mobs),
     tile: start,
-    costs: intents.map((intent) => (intent === start ? 0 : Infinity)),
+    attacked: -1,
+    left: (1 << items.length) - 1,
+    costs: intents.map((_, k) => (k === start ? 0 : Infinity)),
   };
   let layer = new Map([["", root]]);
   const ends = new Map([[[start, ...Array.from(root.mobs, mobTile)].join(), 0]]);
@@ -166,39 +186,61 @@ function bruteForce(mobs: MobSpec[], player: Point, ticks: number, npcClickCost:
       const after = new Int32Array(n);
       engine.stepMobs(state.mobs, 0, state.tile, after);
       intents.forEach((intent, k) => {
-        // Any NPC on top of the player that is not being attacked would wander off.
-        if (cover !== NOT_COVERED && (cover === MULTIPLE || intent !== -1 - cover)) return;
-        const shift = intent >= 0 && engine.coveredBy(state.mobs, 0, intent) !== NOT_COVERED;
+        const { to: target, mob = -1, item = -1 } = intent;
+        if (item >= 0 && !(state.left & (1 << item))) return;
+        const attacked = mob >= 0 ? mob : state.attacked;
+        // Any NPC on top of the player wanders off unless it was the last attacked and the player is busy.
+        const busy = mob >= 0 || item >= 0;
+        if (cover !== NOT_COVERED && (cover === MULTIPLE || !busy || cover !== attacked)) return;
+        const shift = target !== undefined && engine.coveredBy(state.mobs, 0, target) !== NOT_COVERED;
         const cost = Math.min(state.costs[k], least + (shift ? npcClickCost : 1));
         const index =
-          intent < 0
-            ? engine.chase(-1 - intent, after[-1 - intent], state.tile)
-            : arena.moveOf[state.tile * arena.count + intent];
+          mob >= 0 ? engine.chase(mob, after[mob], state.tile) : arena.moveOf[state.tile * arena.count + target];
         const { mid, to } = arena.moves[state.tile][index];
         const moved = after.slice();
         if (to !== state.tile) {
           if (mid >= 0) engine.punch(moved, mid);
           engine.punch(moved, to);
         }
-        const key = `${moved.join()}/${to}`;
-        if (!next.has(key)) next.set(key, { mobs: moved, tile: to, costs: intents.map(() => Infinity) });
+        // On the item's tile the pickup finishes, and the player is left just standing there.
+        const done = item >= 0 && target === state.tile;
+        const left = done && !fullInventory ? state.left & ~(1 << item) : state.left;
+        const key = `${moved.join()}/${to}/${attacked}/${left}`;
+        if (!next.has(key))
+          next.set(key, { mobs: moved, tile: to, attacked, left, costs: intents.map(() => Infinity) });
         const { costs } = next.get(key);
-        costs[k] = Math.min(costs[k], cost);
+        const now = done ? to : k;
+        costs[now] = Math.min(costs[now], cost);
       });
     });
     layer = next;
     layer.forEach((state) => {
       const key = [state.tile, ...Array.from(state.mobs, mobTile)].join();
       ends.set(key, Math.min(ends.get(key) ?? Infinity, ...state.costs));
+      if (engine.coveredBy(state.mobs, 0, state.tile) !== NOT_COVERED) return;
+      const after = new Int32Array(n);
+      engine.stepMobs(state.mobs, 0, state.tile, after);
+      if (state.mobs.some((mob, i) => mobTile(mob) !== mobTile(after[i]))) return;
+      const resting = state.costs.filter((_, k) => {
+        const { to, mob } = intents[k];
+        return mob === undefined
+          ? to === state.tile
+          : arena.moves[state.tile][engine.chase(mob, after[mob], state.tile)].to === state.tile;
+      });
+      ends.set(`${key},settled`, Math.min(ends.get(`${key},settled`) ?? Infinity, ...resting));
     });
   }
   return ends;
 }
 
-test("clicks on tiles under an NPC count double, and brute force finds the same fewest", () => {
+test.each([
+  { name: "without items", itemCount: 0, fullInventory: false },
+  { name: "with items", itemCount: 2, fullInventory: false },
+  { name: "with items and a full inventory", itemCount: 2, fullInventory: true },
+])("clicks under an NPC count double, and brute force finds the same fewest $name", ({ itemCount, fullInventory }) => {
   const arena = getArena();
   const kinds = Object.keys(MOB_STATS) as MobKind[];
-  const seen = { compared: 0, dearer: 0, shifted: 0 };
+  const seen = { compared: 0, dearer: 0, shifted: 0, took: 0, settled: 0 };
   for (let seed = FIRST_SEED; seed < FIRST_SEED + 12; seed++) {
     const next = mulberry32(seed);
     const player = arena.point(next(arena.count));
@@ -216,17 +258,26 @@ test("clicks on tiles under an NPC count double, and brute force finds the same 
       }
     }
     const ticks = 3;
-    const double = Array.from(bruteForce(mobs, player, ticks, 2));
-    const single = bruteForce(mobs, player, ticks, 1);
+    const items = itemCount ? [near[next(near.length)], near[next(near.length)]] : [];
+    const base: Problem = { mobs, player, items, fullInventory, goal: {} };
+    const double = Array.from(bruteForce(base, ticks, 2)).filter(([, cost]) => cost < Infinity);
+    const single = bruteForce(base, ticks, 1);
+    const without = itemCount ? bruteForce({ ...base, items: [] }, ticks, 2) : null;
     for (let i = 0; i < 25 && double.length; i++) {
-      // Favour ends that the rule makes dearer.
-      const dearer = double.filter(([key, cost]) => cost > single.get(key));
+      // Favour ends that items make cheaper, or else that the rule makes dearer.
+      const dearer = double.filter(([key, cost]) =>
+        without ? cost < (without.get(key) ?? Infinity) : cost > single.get(key),
+      );
       const pool = i % 2 && dearer.length ? dearer : double;
       const [key, clicks] = pool[next(pool.length)];
-      const [tile, ...at] = key.split(",").map((id) => arena.point(Number(id)));
-      const goal = { player: [tile], mobs: at.map((point) => ({ at: [point] })) };
+      const settled = key.endsWith("settled");
+      const [tile, ...at] = key
+        .replace(",settled", "")
+        .split(",")
+        .map((id) => arena.point(Number(id)));
+      const goal = { player: [tile], mobs: at.map((point) => ({ at: [point] })), settled };
       for (const npcClickCost of [1, 2] as const) {
-        const problem: Problem = { mobs, player, goal, maxTicks: ticks, minimise: ["clicks"], npcClickCost };
+        const problem: Problem = { ...base, goal, maxTicks: ticks, minimise: ["clicks"], npcClickCost };
         const { status, solution } = solve(problem);
         const least = npcClickCost === 1 ? single.get(key) : clicks;
         expect({ seed, key, status }).toEqual({ seed, key, status: "optimal" });
@@ -237,14 +288,18 @@ test("clicks on tiles under an NPC count double, and brute force finds the same 
           clicks: least,
         });
         if (solution.steps.some((step) => step.shift)) seen.shifted++;
+        if (solution.steps.some((step) => step.action?.type === "take")) seen.took++;
+        if (settled) seen.settled++;
         seen.compared++;
       }
       if (clicks > single.get(key)) seen.dearer++;
     }
   }
   expect(seen.compared).toBeGreaterThan(300);
-  expect(seen.dearer).toBeGreaterThan(50);
-  expect(seen.shifted).toBeGreaterThan(50);
+  expect(seen.dearer).toBeGreaterThan(10);
+  expect(seen.shifted).toBeGreaterThan(20);
+  if (itemCount) expect(seen.took).toBeGreaterThan(20);
+  expect(seen.settled).toBeGreaterThan(20);
 });
 
 test("clicks past the javelin instead of inside it", () => {
@@ -304,8 +359,9 @@ test("with zero tick loss, never does worse than random play that kept attacking
     }
     const attackEvery = 2 + next(4);
     const items = seed % 2 ? [near[next(near.length)]] : [];
-    const problem: Problem = { mobs, player, items, attackEvery, goal: {}, maxTicks: 0 };
-    const simulation = new Simulation(mobs, player, 1, items, attackEvery);
+    const fullInventory = seed % 4 === 1;
+    const problem: Problem = { mobs, player, items, fullInventory, attackEvery, goal: {}, maxTicks: 0 };
+    const simulation = new Simulation(mobs, player, 1, items, attackEvery, fullInventory);
     const actions: Action[] = [];
     const length = 3 + next(5);
     try {

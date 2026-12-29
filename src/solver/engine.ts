@@ -10,11 +10,11 @@ import type { Point } from "./arena";
  * (NPC state, player tile). The search relies on that.
  *
  * Standing under an NPC makes it wander randomly, unless it is the last NPC the
- * player red-x'd and the red-x is active: that one does not enter its movement
- * cycle at all. Attacking an NPC red-x's it. A walk click makes the red-x inactive
- * but the NPC is still remembered, and clicking a ground item activates it again,
- * so items let the player steer while the NPC stays held. The SDK does not
- * implement the item part, so parity tests cannot cover it.
+ * player attacked and the player is still busy, either attacking or on the way to
+ * a ground item: that one does not enter its movement cycle at all. A walk click or
+ * finishing a pickup ends that, but the NPC is still remembered, so clicking
+ * another item holds it again. With a full inventory a pickup fails and the item
+ * stays, so clicking it every tick keeps holding.
  */
 export type MobKind = "shaman" | "javelin" | "jaguar" | "manticore" | "minotaur" | "shockwave";
 
@@ -402,11 +402,12 @@ export class Simulation {
   readonly engine: Engine;
   mobs: Int32Array;
   player: number;
-  /** Last NPC red-x'd, whether that is active, and whether the player is running to attack it. */
+  /** Last NPC attacked, whether the player still is attacking it, and the item being run to. */
   private held = -1;
-  private active = false;
   private chasing = false;
   private seeking = -1;
+  /** Whether the last NPC attacked was being held on the last tick, if the player was under it. */
+  redXActive = false;
   private cooldown = 0;
   private readonly items: number[];
   /** Tile the player ran over on the last tick without stopping, or -1. */
@@ -420,6 +421,8 @@ export class Simulation {
     playerRange = 1,
     items: Point[] = [],
     private readonly weaponSpeed = 5,
+    /** Items are never picked up. */
+    private readonly fullInventory = false,
   ) {
     this.engine = new Engine(
       specs.map((spec) => spec.kind),
@@ -441,7 +444,6 @@ export class Simulation {
     if (action) {
       this.seeking = -1;
       this.chasing = action.type === "attack";
-      this.active = action.type !== "walk";
     }
     if (action?.type === "walk") {
       this.destination = arena.tile(action.to);
@@ -452,10 +454,11 @@ export class Simulation {
       this.seeking = action.item;
     }
 
+    this.redXActive = this.chasing || this.seeking >= 0;
     const covered = engine.coveredBy(this.mobs, 0, this.player);
     engine.wander.fill(HELD);
-    if (wander) wander.forEach((way, i) => (engine.wander[i] = this.active && i === this.held ? HELD : way));
-    else if (covered !== NOT_COVERED && !(this.active && covered === this.held)) {
+    if (wander) wander.forEach((way, i) => (engine.wander[i] = this.redXActive && i === this.held ? HELD : way));
+    else if (covered !== NOT_COVERED && !(this.redXActive && covered === this.held)) {
       throw new Error("Player is under an NPC that will move randomly");
     }
     const attacks = engine.stepMobs(this.mobs, 0, this.player, this.scratch);
@@ -465,7 +468,7 @@ export class Simulation {
       this.destination = this.items[this.seeking];
       if (this.destination === this.player) {
         // Picked up at the start of the player's turn, the tick after arriving.
-        this.items[this.seeking] = -1;
+        if (!this.fullInventory) this.items[this.seeking] = -1;
         this.seeking = -1;
       }
     }

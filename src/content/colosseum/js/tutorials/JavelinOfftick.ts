@@ -4,7 +4,7 @@ import { icon } from "./icons";
 import type { Tutorial } from "./Tutorial";
 
 const magic = icon("protect-magic"), missiles = icon("protect-missiles"), melee = icon("protect-melee");
-const order = `${icon("javelin")} ${missiles}     ${icon("manticore")} ${magic} ${missiles} ${melee}`;
+const order = `${missiles} ${magic} ${missiles} ${melee}`;
 
 /** Hold the world on one tick until the right protection prayer is on. */
 const flick = (id: string, at: TutorialCallout["at"], style: "Magic" | "Range" | "Melee", from: string, text: string): TutorialCallout => ({
@@ -25,6 +25,8 @@ const flick = (id: string, at: TutorialCallout["at"], style: "Magic" | "Range" |
  */
 export const javelinOfftick: Tutorial = {
   id: "javelin-offtick",
+  title: "Javelin offtick",
+  summary: "Move so a javelin fires one tick before a manticore, then switch prayers for each shot.",
   seed: 7,
   setup: {
     wave: {

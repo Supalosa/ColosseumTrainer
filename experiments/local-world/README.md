@@ -15,8 +15,8 @@ those instead of the wave's lineup. An invalid one starts the selected wave.
 Without `reinforcements`, a countdown wave gets those of the wave whose
 opening lineup it matches, and others get none.
 
-Add `&tutorial=<id>` to run a scripted lesson from
-`src/content/colosseum/js/tutorials` on every Start. A lesson is one file with
+A Start message can also carry `tutorial`, the ID of a scripted lesson from
+`src/content/colosseum/js/tutorials` to run instead of the wave. A lesson is one file with
 its setup and callouts, listed in that folder's `index.ts`. The SDK's
 `Tutorial.ts` documents triggers, pauses and conditions. A client draws the
 card and targets from the block `simulation/tutorial.ts` adds to each frame

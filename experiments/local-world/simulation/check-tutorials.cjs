@@ -99,9 +99,9 @@ const worldOf = frame => {
   return {...world,player:world.player.toString('hex'),bytes:world.bytes.toString('hex')}
 }
 /** Play a lesson by doing only what each card asks, after waiting on paused cards. */
-function play(id,{wait=0,skip,solo=true,world=start('?desktop&waves&tutorial='+id),pausing=true,ticks=60}={}) {
+function play(id,{wait=0,skip,solo=true,world=start('?desktop&waves'),pausing=true,ticks=60}={}) {
   world.send({tutorialPause:pausing})
-  world.send({wave:10})
+  world.send({wave:10,tutorial:id})
   const live=[], cards=[]
   let shown, waited=0, soloAt
   for (let i=0; live.length<ticks; i++) {
@@ -156,5 +156,21 @@ assert.equal(play('javelin-offtick',{solo:false}).end,'fail')
 assert(!play('shaman-shuffle').live.some(frame=>frame.shots.length))
 // Opting out keeps the wave moving, with the overview and the unprompted round but no flick prompts.
 assert.deepEqual(play('javelin-offtick',{pausing:false}).cards.map(({paused,end})=>[paused,end]),[[false,undefined],[true,'fail']])
-assert.throws(()=>start('?desktop&waves&tutorial=nope'),/Unknown tutorial/)
-console.log('Tutorial triggers, pauses, timeouts, chaining, opt-out and both lessons passed')
+// One worker plays the lessons in any order, and an ordinary
+// wave afterwards gets the gear from setup, no card and its own lineup.
+{
+  const world = start('?desktop&waves')
+  for (const id of ['javelin-offtick','shaman-shuffle','javelin-offtick']) {
+    const swapped = play(id,{world}), alone = play(id)
+    assert.equal(swapped.end,'pass')
+    assert.deepEqual(swapped.live.slice(1),alone.live.slice(1))
+  }
+  for (const start of [{wave:10},{wave:10,tutorial:'nope'}]) {
+    play('shaman-shuffle',{world})
+    world.send(start)
+    const frames = Array.from({length:12},()=>world.step())
+    assert(frames.every(({card})=>!card))
+    assert.notEqual(frames.at(-1).mobs.length,2)
+  }
+}
+console.log('Tutorial triggers, pauses, timeouts, chaining, opt-out, both lessons and swapping passed')

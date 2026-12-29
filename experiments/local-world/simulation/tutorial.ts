@@ -7,11 +7,7 @@ import { timers } from './effects'
 import { unitIndex } from './combat'
 import { equipmentSlot, prayerComponent } from './worker'
 
-export function findTutorial(id:string|null) {
-  const tutorial = TUTORIALS.find(tutorial => tutorial.id === id)
-  if (id !== null && !tutorial) throw Error('Unknown tutorial: '+id)
-  return tutorial
-}
+export const findTutorial = (id:unknown) => TUTORIALS.find(tutorial => tutorial.id === id)
 
 export function applySetup(player:Player, {levels,effects={},inventory}:Tutorial['setup']) {
   Object.assign(player.currentStats,levels)

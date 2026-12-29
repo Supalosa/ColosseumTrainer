@@ -5,6 +5,9 @@ import type { PreconstructedWave } from "../PreconstructedWave";
 export type Tutorial = {
   /** Names it in links, such as "shaman-shuffle". */
   id: string;
+  /** What a client's lesson list shows. */
+  title: string;
+  summary: string;
   /** Fixes the rolls while the player follows the script. A different action changes later ones. */
   seed: number;
   setup: {

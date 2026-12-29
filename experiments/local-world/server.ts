@@ -1,4 +1,4 @@
-import {reseed} from './simulation/random' // first, to seed rolls made while modules load
+import {randomSeed,reseed} from './simulation/random' // first, to seed rolls made while modules load
 import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
@@ -8,6 +8,7 @@ import {readPreconstructedWave} from "../../src/content/colosseum/js/Preconstruc
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tutorialBlock} from "./simulation/tutorial"
 import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
+import type {Tutorial} from "../../src/content/colosseum/js/tutorials"
 import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
 import {AttackStylesController} from "../../../osrs-sdk/src/sdk/AttackStylesController"
 import {login,update} from "./packets"
@@ -73,8 +74,6 @@ const copyAll = ({equipment,inventory,floor}:Attempt):Attempt => ({
 })
 const resume = self.nativeSession?.resume
 let reset = false
-// Opened with ?tutorial=<id>, every Start and Retry runs that tutorial.
-const tutorial = desktop && params.has('waves') ? findTutorial(params.get('tutorial')) : undefined
 let runner:TutorialRunner | undefined
 let tutorialPause = true
 function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
@@ -151,15 +150,15 @@ function resetAttempt(seed:number) {
 }
 
 /** Start or retry the tutorial from the gear and supplies set up before its first attempt. */
-function beginTutorial() {
+function beginTutorial(tutorial:Tutorial) {
   if (waves!.phase === 'waiting')
     attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves!)})
   const wave = Math.min(waves!.getSelectedWave(),11) as WaveNumber // Wave 12 has its own arena.
   prepareWave(wave)
-  applySetup(player,tutorial!.setup)
-  resetAttempt(tutorial!.seed)
-  waves!.start(wave,false,true,tutorial!.setup.wave)
-  runner = startTutorial(tutorial!,waves!,tutorialPause)
+  applySetup(player,tutorial.setup)
+  resetAttempt(tutorial.seed)
+  waves!.start(wave,false,true,tutorial.setup.wave)
+  runner = startTutorial(tutorial,waves!,tutorialPause)
 }
 
 function walk(x:number,z:number) {
@@ -190,12 +189,16 @@ self.onmessage = ({data})=>{
     return
   }
   if (Number.isInteger(data.dismiss)) return runner?.dismiss(data.dismiss)
-  if (tutorial && Number.isInteger(data.wave) && !data.setup) return beginTutorial()
+  // A Start can name a tutorial to run instead of the wave. An unknown one starts the wave.
+  const tutorial = waves && Number.isInteger(data.wave) && !data.setup && findTutorial(data.tutorial)
+  if (tutorial) return beginTutorial(tutorial)
   if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 12) {
     const south = data.south === true, aggressive = data.aggressive !== false
     // Preserve switches, potions and prayers set up in the waiting room.
     // A Start after a clear carries the cleared arena's player into the wave.
-    const carry = !data.setup && waves?.phase === 'cleared' ? player : undefined
+    // A tutorial's player and fixed rolls stay in the tutorial.
+    const carry = !data.setup && waves?.phase === 'cleared' && !runner ? player : undefined
+    if (runner) reseed(randomSeed())
     if (!data.setup && waves?.phase === 'waiting')
       attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves)})
     else prepareWave(data.wave,south,aggressive,carry)

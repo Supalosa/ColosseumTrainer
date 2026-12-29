@@ -4,6 +4,8 @@ import type { Tutorial } from "./Tutorial";
 /** Bring a shaman out from behind a manticore with one step south and one back north. */
 export const shamanShuffle: Tutorial = {
   id: "shaman-shuffle",
+  title: "Shaman shuffle",
+  summary: "Bring a shaman out from behind a manticore by stepping south and back north.",
   seed: 7,
   setup: {
     wave: {

@@ -524,7 +524,7 @@ export class WavesRegion extends ColosseumRegion {
     this.keyedMobs.clear();
     const waveMobs = wave.npcs.map((npc) => this.createPreconstructedMob(npc, wave.countdown));
     waveMobs.forEach((mob) => {
-      mob.setAggro(player);
+      if (!wave.passive) mob.setAggro(player);
       this.addMob(mob);
     });
     this.wavePhase = "active";

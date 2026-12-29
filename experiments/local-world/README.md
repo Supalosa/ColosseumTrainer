@@ -20,7 +20,9 @@ A Start message can also carry `tutorial`, the ID of a scripted lesson from
 its setup and callouts, listed in that folder's `index.ts`. The SDK's
 `Tutorial.ts` documents triggers, pauses and conditions. A client draws the
 card and targets from the block `simulation/tutorial.ts` adds to each frame
-while a card shows, and answers with `{dismiss: <card id>}`. It can send
+while a card shows, and answers with `{dismiss: <card id>}`. It reports a side tab the
+player opens with `{tab: <index>}`, counting as `tabs` there does, and may save the next
+key pressed for the tab a card names. It can send
 `{tutorialPause: false}` to keep the wave running behind cards.
 
 Run `npm run test:worker` to build and exercise the protocol without Java.

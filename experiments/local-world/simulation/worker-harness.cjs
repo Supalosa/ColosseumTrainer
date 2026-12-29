@@ -6,11 +6,11 @@ const nodeWorker = require('./node-worker.cjs')
 function decodeCard(block) {
   let cursor = 0
   const byte = () => block[cursor++], word = () => { cursor += 2; return block.readUInt16BE(cursor-2) }
-  const id = word(), flags = byte(), left = byte(), length = word()
+  const id = word(), flags = byte(), left = byte(), asksKey = byte(), length = word()
   const text = block.toString('utf8',cursor,cursor += length)
   const targets = Array.from({length:byte()},() => [['tile','npc','item','worn','prayer','tab'][byte()],word(),word()])
   assert.equal(cursor,block.length)
-  return {id,paused:Boolean(flags & 1),held:Boolean(flags & 8),top:Boolean(flags & 16),end:[undefined,'pass','fail'][flags>>1 & 3],left:left===255 ? null : left,text,targets}
+  return {id,paused:Boolean(flags & 1),held:Boolean(flags & 8),top:Boolean(flags & 16),asksKey:asksKey===255 ? null : asksKey,end:[undefined,'pass','fail'][flags>>1 & 3],left:left===255 ? null : left,text,targets}
 }
 
 function decode(frame) {

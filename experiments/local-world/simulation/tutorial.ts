@@ -26,18 +26,21 @@ export const startTutorial = (tutorial:Tutorial, region:ReturnType<typeof create
 
 const ends = [undefined,'pass','fail']
 const kinds = ['tile','npc','item','worn','prayer','tab']
-const tabs = ['combat','skills','inventory','equipment','prayer','magic']
+export const tabs = ['combat','skills','inventory','equipment','prayer','magic'] as const
 
 // The whole card, so a skipped frame never leaves a stale one: its ID, flags
 // (bit 0 paused, bits 1-2 the ending, bit 3 that the world did not move, bit 4
-// anchored to the top), ticks left (255 none), the UTF-8 text with its length,
-// then each target's kind and two values. Its own length ends it. The text can
-// hold <icon=sprite:ID> and <icon=npc:ID> tags from tutorials/icons.ts.
+// anchored to the top), ticks left (255 none), the tab whose key it asks for
+// (255 none), the UTF-8 text with its length, then each target's kind and two values. Its own length ends it. The text can
+// hold <icon=sprite:ID>, <icon=npc:ID>, <icon=item:ID>, <icon=slot:SPRITE> (an
+// empty equipment slot with that outline) and <icon=special:100> (a full special
+// attack bar) tags from tutorials/icons.ts.
 export function tutorialBlock(card:TutorialCard, held:boolean) {
   const data:number[] = []
   const word = (value:number) => data.push(value>>>8 & 255,value & 255)
   word(card.id)
-  data.push(Number(card.paused) | ends.indexOf(card.end)<<1 | Number(held)<<3 | Number(card.anchorPoint === 'top')<<4,card.ticksLeft ?? 255)
+  data.push(Number(card.paused) | ends.indexOf(card.end)<<1 | Number(held)<<3 | Number(card.anchorPoint === 'top')<<4,card.ticksLeft ?? 255,
+    card.asksKey ? tabs.indexOf(card.asksKey) : 255)
   const text = new TextEncoder().encode(card.text)
   word(text.length)
   data.push(...text,card.targets.length)

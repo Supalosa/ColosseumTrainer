@@ -6,7 +6,7 @@ import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppeara
 import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
-import {applySetup,findTutorial,startTutorial,tutorialBlock} from "./simulation/tutorial"
+import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
 import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
 import type {Tutorial} from "../../src/content/colosseum/js/tutorials"
 import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
@@ -189,6 +189,10 @@ self.onmessage = ({data})=>{
     return
   }
   if (Number.isInteger(data.dismiss)) return runner?.dismiss(data.dismiss)
+  if (Number.isInteger(data.tab)) {
+    if (tabs[data.tab]) runner?.openTab(tabs[data.tab])
+    return
+  }
   // A Start can name a tutorial to run instead of the wave. An unknown one starts the wave.
   const tutorial = waves && Number.isInteger(data.wave) && !data.setup && findTutorial(data.tutorial)
   if (tutorial) return beginTutorial(tutorial)

@@ -1,4 +1,4 @@
-// The runner's rules on a stand-in world, then both lessons in the production worker.
+// The runner's rules on a stand-in world, then the lessons in the production worker.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -173,4 +173,29 @@ assert.deepEqual(play('javelin-offtick',{pausing:false}).cards.map(({paused,end}
     assert.notEqual(frames.at(-1).mobs.length,2)
   }
 }
-console.log('Tutorial triggers, pauses, timeouts, chaining, opt-out, both lessons and swapping passed')
+// The hotkey lesson asks for each tab in turn and passes on opening it or skipping. Another tab, or
+// one opened before its card asked, does not count. Its NPCs never attack.
+for (const skip of [false,true]) {
+  const world = start('?desktop&waves')
+  world.send({wave:10,tutorial:'calibrating-hotkeys'})
+  world.send({tab:4})
+  const asked = [], mobs = []
+  let frame, waited = 0
+  for (let i=0; i<200; i++) {
+    frame = world.step()
+    const {card} = frame
+    if (!card) continue
+    if (card.end) break
+    assert(!card.paused && !card.targets.length)
+    mobs.push(frame.mobs.map(({x,y})=>[x,y]))
+    if (asked.at(-1)!==card.asksKey) { asked.push(card.asksKey); waited = 0 }
+    if (++waited===1) world.send({tab:card.asksKey===2 ? 4 : 2})
+    if (waited===15) world.send(skip ? {dismiss:card.id} : {tab:card.asksKey})
+  }
+  assert.deepEqual(asked,[4,2,3,5,0])
+  assert.equal(frame.card.end,'pass')
+  assert.equal(frame.hp,99)
+  assert.equal(mobs[0].length,4)
+  assert(mobs.every(at=>JSON.stringify(at)===JSON.stringify(mobs[0])))
+}
+console.log('Tutorial triggers, pauses, timeouts, chaining, opt-out, every lesson and swapping passed')

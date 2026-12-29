@@ -11,6 +11,8 @@ import {
 import type { Model } from "osrs-sdk";
 
 import { COLOSSEUM_ASSETS } from "../../../../assets";
+import type { WavesRegion } from "../WavesRegion";
+import { Reentry } from "../invocations/Reentry";
 
 /** Semantic pose indices mapped to the cache sequences extracted for NPC 12817. */
 export enum JavelinColossusAnimations {
@@ -111,6 +113,8 @@ export class JavelinColossus extends Mob {
     // cancels the attack. One on the warning tick still cancels the explosion,
     // because the thrower is removed before it.
     const gfx = COLOSSEUM_ASSETS.spotAnims;
+    const reentry = (this.region as WavesRegion).invocations
+      ?.find((invocation): invocation is Reentry => invocation instanceof Reentry);
     let tile: { x: number; y: number; z: number } | undefined;
     const graphic = (id: number, delay: number) => {
       this.region.addProjectile(new Projectile(null, 0, this, tile, "typeless", {
@@ -125,11 +129,12 @@ export class JavelinColossus extends Mob {
     DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
       if (!tile) return;
       graphic(gfx.javelinArtilleryTarget.id, 30);
-      graphic(gfx.javelinColossusArtillerySpear.id, 30);
+      graphic(reentry ? Reentry.WARNING_GRAPHIC : gfx.javelinColossusArtillerySpear.id, 30);
     }, 3));
     DelayedAction.registerDelayedNpcAction(new DelayedAction(() => {
       if (!tile || !this.region.mobs.includes(this)) return;
       graphic(gfx.javelinColossusArtilleryExplosion.id, 0);
+      reentry?.javelinLanded(tile);
       if (target.location.x === tile.x && target.location.y === tile.y && !target.isDying()) {
         target.addProjectile(new Projectile(null, 20 + Math.floor(Random.get() * 26), this, target,
           "typeless", { visuals: { hidden: true } }));

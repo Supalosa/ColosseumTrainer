@@ -2,7 +2,7 @@
 
 import _ from "lodash";
 
-import { DelayedAction, Entity, Region, CollisionType, LineOfSightMask, Random, Projectile, Pathing, Location, Trainer, UILayerProjector } from "osrs-sdk";
+import { DelayedAction, Entity, Region, CollisionType, LineOfSightMask, Random, Projectile, Pathing, Location, UILayerProjector } from "osrs-sdk";
 
 import { SolarFlareModel } from "../rendering/SolarFlareModel";
 
@@ -71,14 +71,15 @@ export class SolarFlareOrb extends Entity {
   }
 
   tick() {
-    const player = Trainer.player;
+    const player = this.region.players[0];
     if (
       this.moveTick <= 0 &&
       player.dying < 0 &&
       player.location.x === this.location.x &&
       player.location.y === this.location.y
     ) {
-      const damage = this.level <= 1 ? 5 + Math.floor(Random.get() * 5) : 10 + Math.floor(Random.get() * 10);
+      // Traced: tier 1 hit 17 and 19. The ranges around them, and tier 2's, are assumed.
+      const damage = (this.level <= 1 ? 10 : 20) + Math.floor(Random.get() * 10);
       // The overlap is detected before the flare leaves its current tile.
       // Queue after player processing so the hitsplat lands next tick.
       DelayedAction.registerDelayedAction(

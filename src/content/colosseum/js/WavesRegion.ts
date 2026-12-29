@@ -1,8 +1,10 @@
-import { cacheSound, Manticore, Player, Random, Settings, Sound, SoundCache, TileMarker, Viewport } from "osrs-sdk";
-import type { Loadout, Mob } from "osrs-sdk";
+import { cacheSound, Manticore, Random, Settings, Sound, SoundCache, TileMarker, Viewport } from "osrs-sdk";
+import type { Loadout, Mob, Player } from "osrs-sdk";
 
+import { noClientEffects, type ClientEffects } from "./ClientEffects";
 import { colosseumLoadout } from "./ColosseumLoadout";
 import { spawnSol } from "./SolArena";
+import { ColosseumPlayer } from "./ColosseumPlayer";
 import { ColosseumRegion } from "./ColosseumRegion";
 import { ColosseumScene } from "./ColosseumScene";
 import { colosseumSettings } from "./ColosseumSettings";
@@ -24,6 +26,7 @@ import {
   ShockwaveColossus,
 } from "./mobs";
 import { withWaveSpawnPathing } from "./mobs/WaveSpawnPathing";
+import { INVOCATIONS, type Invocation, type InvocationName, type InvocationTiers } from "./invocations";
 import { decodeLosWaveUrl, losWaveToPreconstructed } from "./LosWaveUrl";
 import type { PreconstructedNpc, PreconstructedReinforcements, PreconstructedWave } from "./PreconstructedWave";
 
@@ -205,6 +208,9 @@ export class WavesRegion extends ColosseumRegion {
   private preconstructedWave: PreconstructedWave | null = null;
   private importedReinforcements: ImportedReinforcements = "none";
   private keyedMobs = new Map<string, Mob>();
+  /** The invocations active in this wave. */
+  invocations: Invocation[] = [];
+  clientEffects: ClientEffects = noClientEffects;
 
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
     super(loadouts);
@@ -218,7 +224,7 @@ export class WavesRegion extends ColosseumRegion {
   }
 
   override initialiseRegion() {
-    const player = new Player(this, this.preconstructedWave?.player ?? { x: 17, y: 24 });
+    const player = new ColosseumPlayer(this, this.preconstructedWave?.player ?? { x: 17, y: 24 });
     this.addPlayer(player);
 
     const mobOptions = {
@@ -340,6 +346,20 @@ export class WavesRegion extends ColosseumRegion {
     this.notifyWaveStateChanged();
   }
 
+  /** Choose the next wave's invocations. They act from the start of the wave. */
+  setInvocations(tiers: InvocationTiers) {
+    if (this.wavePhase !== "waiting") return;
+    this.invocations = [];
+    for (const name of Object.keys(INVOCATIONS) as InvocationName[]) {
+      const { type: InvocationType, varbit } = INVOCATIONS[name] as { type: new (region: WavesRegion, tier: number) => Invocation; varbit?: number };
+      const tier = tiers[name] ?? 0;
+      if (tier > 0) this.invocations.push(new InvocationType(this, tier));
+      if (varbit !== undefined) this.clientEffects.varbit(varbit, tier);
+    }
+    // A wave without Doom must not show the last wave's stacks.
+    if (!tiers.doom) this.clientEffects.varbit(9801, 0);
+  }
+
   setSelectedWave(wave: WaveNumber) {
     if (this.wavePhase !== "waiting" || wave === this.selectedWave) return;
     this.selectedWave = wave;
@@ -348,6 +368,13 @@ export class WavesRegion extends ColosseumRegion {
   }
 
   override postTick() {
+    const wasActive = this.wavePhase === "active";
+    this.advanceWave();
+    if (this.wavePhase !== "active") return;
+    this.invocations.forEach((invocation) => wasActive ? invocation.tick() : invocation.waveStarted());
+  }
+
+  private advanceWave() {
     if (this.wavePhase === "waiting" && this.waveStartRequested) {
       const countdown = () => {
         // postTick is a server-tick boundary: close the modal here, then count

@@ -13,7 +13,29 @@ function decodeCard(block) {
   return {id,paused:Boolean(flags & 1),held:Boolean(flags & 8),top:Boolean(flags & 16),asksKey:asksKey===255 ? null : asksKey,end:[undefined,'pass','fail'][flags>>1 & 3],left:left===255 ? null : left,text,targets}
 }
 
+// Client effects, written by simulation/client-effects.ts.
+function decodeEffects(block) {
+  const effects = []
+  let cursor = 0
+  const word = () => { cursor += 2; return block.readUInt16BE(cursor-2) }
+  while (cursor<block.length) {
+    const kind = block[cursor++]
+    if (kind === 1) { const length = word(); effects.push(['message',block.toString('utf8',cursor,cursor += length)]) }
+    else {
+      const [name,words] = {0:['varbit',2],2:['playerGraphic',4],3:['tileGraphic',5],4:['areaSound',5],5:['location',4],6:['varp',3]}[kind]
+      effects.push([name,...Array.from({length:words},word)])
+    }
+  }
+  return effects
+}
+
 function decode(frame) {
+  if (frame.at(-2) & 64) {
+    const end = frame.length-5, start = end-frame.readUInt16BE(end)
+    const plain = Buffer.concat([frame.subarray(0,start),frame.subarray(-3)])
+    plain[plain.length-2] &= ~64
+    return {...decode(plain),effects:decodeEffects(frame.subarray(start,end))}
+  }
   if (frame.at(-2) & 128) {
     const end = frame.length-5, start = end-frame.readUInt16BE(end)
     const plain = Buffer.concat([frame.subarray(0,start),frame.subarray(-3)])
@@ -69,7 +91,7 @@ function decode(frame) {
   const spells = {duration,cooldown,charges,deathCooldown,result}
   const end = trailer-10-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end),bytes:frame}
+  return {effects:[],wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end),bytes:frame}
 }
 
 module.exports = function desktopWorker(search="?desktop") {
@@ -81,6 +103,8 @@ module.exports = function desktopWorker(search="?desktop") {
     postMessage(data) { frames.push(Buffer.from(data)) }
   })
   assert.equal(frames.length,2)
+  // A client reads the opening frame's gear before it decodes any trailing block.
+  assert.equal(frames[1].at(-2) & 192,0)
   const spawn = frames.shift()
   const initial = decode(frames.shift())
   const send = data => worker.onmessage({data})

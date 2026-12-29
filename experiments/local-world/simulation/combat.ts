@@ -3,6 +3,7 @@ import {ScytheOfVitur} from '../../../../osrs-sdk/src/content/weapons/ScytheOfVi
 import {PoweredStaff} from '../../../../osrs-sdk/src/sdk/weapons/PoweredStaff'
 import {AttackStyle} from '../../../../osrs-sdk/src/sdk/AttackStylesController'
 import {FremennikWarbander} from '../../../src/content/colosseum/js/mobs/FremennikWarband'
+import {HealingTotem} from '../../../src/content/colosseum/js/mobs/HealingTotem'
 import {SolHeredit,SolAnimations} from '../../../src/content/colosseum/js/mobs/SolHeredit'
 import {SolarFlareOrb} from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
 import {SolGroundSlam} from '../../../src/content/colosseum/js/entities/SolGroundSlam'
@@ -66,11 +67,15 @@ const struck = (unit:Unit) => !held && unit.lastHitAgo === 0
 
 // The SDK resolves prayer protection and damage before setting lastHitAgo.
 // Keep simultaneous hits separate, including zero-damage blocks.
-export function hits(unit:Unit) {
+function landed(unit:Unit) {
   if (!struck(unit)) return []
   return unit.incomingProjectiles.filter(p => p.remainingDelay === 0 && p.damage >= 0 &&
-    !(p.options.cancelOnDeath && p.from?.isDying())).map(p=>p.damage)
+    !(p.options.cancelOnDeath && p.from?.isDying()))
 }
+export const hits = (unit:Unit) => landed(unit).map(p=>p.damage)
+/** The type and value of each hitsplat: venom, damage or a block. */
+export const hitsplats = (unit:Unit) =>
+  landed(unit).map(p => [p.attackStyle === 'venom' ? 65 : p.damage ? 16 : 12,p.damage])
 
 // Traced: the hit that kills a manticore also sends sound 599 to the player.
 // NpcPackets plays its area hit sound (600) on the client.
@@ -262,7 +267,7 @@ function totalXp(skill:string) {
   return Math.min(200_000_000,13_034_431+Math.floor(experience.get(skill) ?? 0))
 }
 
-export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number, ground:number[], tutorial:number[]=[]) {
+export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number, ground:number[], tutorial:number[]=[], effectsData:number[]=[]) {
   byIndex.clear()
   // Allocate slots before resolving any launch on a spawn tick.
   for (const mob of mobs) {
@@ -283,7 +288,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + tutorial.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + tutorial.length + effectsData.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
@@ -329,7 +334,9 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     // Trainer and client both anchor large NPCs at the south-west tile.
     for (const value of [index,id,1798+mob.location.x,3132-mob.location.y,npcAnimation(mob,id),
       mob.currentStats.hitpoint,mob.stats.hitpoint,...Array.from({length:4},(_,i)=>damage[i] ?? -1),
-      Number(facing === player && !mob.isDying() && !player.isDying()),...orbs]) {
+      // 0 faces nothing, 1 the player, and anything higher the NPC with that index plus one.
+      mob instanceof HealingTotem && !mob.isDying() ? (indices.get(mob.enemy) ?? -1)+1
+        : Number(facing === player && !mob.isDying() && !player.isDying()),...orbs]) {
       data.setUint16(offset,value)
       offset += 2
     }
@@ -355,6 +362,9 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   // The phase byte's top bit says a tutorial block precedes these three bytes.
   out.set(tutorial,offset)
   offset += tutorial.length
-  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase) | (tutorial.length ? 128 : 0),count],offset)
+  // The next bit says a client effects block follows it.
+  out.set(effectsData,offset)
+  offset += effectsData.length
+  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase) | (tutorial.length ? 128 : 0) | (effectsData.length ? 64 : 0),count],offset)
   return out
 }

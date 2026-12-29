@@ -793,7 +793,7 @@ export class SolHeredit extends Mob {
         this.aggro?.addProjectile(
           new Projectile(
             new ParryUnblockableWeapon(),
-            didParry ? 0 : 20 + Math.floor(Random.get() * 25),
+            didParry ? 0 : 20 + Math.floor(Random.get() * 25) + this.extraDamage(new ParryUnblockableWeapon()),
             this,
             this.aggro,
             "stab",
@@ -847,11 +847,15 @@ export class SolHeredit extends Mob {
     }
   }
 
+  private extraDamage(weapon: MeleeWeapon) {
+    return this.aggro.incomingAttackRollModifiers({ attacker: this, weapon, bonuses: { attackStyle: "stab" } }).extraDamage ?? 0;
+  }
+
   private doParryAttack = (damage: number) => () => {
     this.aggro?.addProjectile(
       new Projectile(
         new MeleeWeapon(),
-        damage,
+        damage + this.extraDamage(new MeleeWeapon()),
         this,
         this.aggro,
         "stab",

@@ -5,6 +5,8 @@ import {sounds} from './headless'
 import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppearance} from "./simulation/worker"
 import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
+import {readInvocations} from "../../src/content/colosseum/js/invocations"
+import {clientEffects,effectsBlock} from "./simulation/client-effects"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
 import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
@@ -81,8 +83,6 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
   const previous = waves
   runner = undefined
   waves = createWaveRegion(number,south,aggressive)
-  const flare = Number(params.get('solarFlare'))
-  if (flare===1 || flare===2) waves.solarFlare = flare
   waves.world = world
   world.regions[0] = waves
   player = waves.initialiseRegion().player
@@ -209,6 +209,8 @@ self.onmessage = ({data})=>{
     // A preconstructed wave places its own NPCs and player tile. The client
     // already checked it; an invalid one starts the selected wave instead.
     const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)
+    // A Start without its own invocations uses the page's Solar Flare tier.
+    if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
     if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed)) reset = true
     return
   }
@@ -228,6 +230,7 @@ let previous = resume ? {x:resume.x,y:resume.y} : {...player.location}
 if (self.nativeSession) self.nativeSession.snapshot = () => ({
   x:previous.x,y:previous.y,wave:waves!.getSelectedWave(),xp:[...experience]
 })
+let sentPoison = 0
 const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
 if (!resume) send(login(previous.x,previous.y))
 function tick() {
@@ -251,13 +254,15 @@ function tick() {
   }
   if (waves?.getSelectedWave() === 12 && waves.phase === 'active' && waves.getWaveTick() === 0)
     reset = true // entering the inner arena is a teleport
+  // A new player starts without the last one's poison, venom or immunity.
+  if (player.poison.value !== sentPoison) clientEffects.varp(102,sentPoison = player.poison.value)
   const melee = player.prayerController.prayers.find(p=>p instanceof ProtectMelee)
   const body = update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
     player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)
   if (desktop) {
     const npcs = waves && waves.phase !== 'dead' ? [...waves.mobs,...waves.newMobs] : []
     send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player),
-      runner?.card ? tutorialBlock(runner.card,held) : []))
+      runner?.card ? tutorialBlock(runner.card,held) : [],effectsBlock()))
     reset = false
   } else send(body)
   previous = {...player.location}

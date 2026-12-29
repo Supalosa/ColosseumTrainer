@@ -1,10 +1,10 @@
 import { arceuus } from './arceuus'
 import type { Unit } from '../../../../osrs-sdk/src/sdk/Unit'
-import { SolarFlareOrb } from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
-import { Sound, Trainer } from '../headless'
+import { Sound } from '../headless'
 import { Obligator } from './obligator'
 import { EquipmentControls } from './sol'
 import { TimedPotion } from './effects'
+import { clientEffects } from './client-effects'
 import { DelayedAction } from '../../../../osrs-sdk/src/sdk/DelayedAction'
 import { cacheSound } from '../../../../osrs-sdk/src/sdk/audio/CacheSoundEffects'
 import { Settings } from '../../../../osrs-sdk/src/sdk/Settings'
@@ -67,22 +67,17 @@ class DesktopWavesRegion extends WavesRegion {
     if (player) arceuus(player).killed(player,unit)
   }
 
-  solarFlare = 0
+  private ended = false
 
   override postTick() {
     // A cleared wave stays live for the player. Its clock and reinforcement
     // countdown stop, so a late reinforcement never reopens it.
-    if (this.phase === 'cleared') return
-    super.postTick()
-    const spawnTick = this.getSelectedWave() === 12 ? 3 : 0
-    if (!this.solarFlare || this.phase !== 'active' || this.getWaveTick() !== spawnTick) return
-    Trainer.player = this.players[0]
-    for (const [x,y,corner] of [[21,20,2],[28,20,3],[21,27,1],[28,27,0]]) {
-      const orb = new SolarFlareOrb(this,{x,y},this.solarFlare,corner)
-      // The first movement packet follows the spawn on the next tick.
-      orb.moveTick = orb.waitTicks = 0
-      this.addEntity(orb)
+    if (this.phase === 'cleared') {
+      if (!this.ended) this.invocations.forEach(invocation => invocation.waveEnded())
+      this.ended = true
+      return
     }
+    super.postTick()
   }
 
   override midTick() {
@@ -113,5 +108,7 @@ export function createWaveRegion(wave:number,forceDoubleSouth=false,npcsAggressi
   EquipmentControls.instance.resetEquipmentInteractions()
   Settings.use3dView = false
   colosseumSettings.set({waveNumber:wave,forceDoubleSouth,npcsAggressive}, false)
-  return new DesktopWavesRegion([])
+  const region = new DesktopWavesRegion([])
+  region.clientEffects = clientEffects
+  return region
 }

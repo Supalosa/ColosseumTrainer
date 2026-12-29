@@ -65,6 +65,7 @@ export const COLOSSEUM_ASSETS = {
         death: 10895,
       },
     },
+    healingTotem: { id: 12825, animations: { attack: 10828 } },
     solHeredit: {
       id: 12821,
       animations: {
@@ -86,6 +87,7 @@ export const COLOSSEUM_ASSETS = {
     solWallB: { id: 50964, animations: { idle: 7508 } },
   },
   spotAnims: {
+    javelinReentrySpear: { id: 2677 },
     fremennikArcherProjectile: { id: 9 },
     fremennikSeerProjectile: { id: 130 },
     fremennikSeerImpact: { id: 131 },

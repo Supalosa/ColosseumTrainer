@@ -15,7 +15,8 @@ class SolGroundSlamWeapon extends Weapon {
 
   attack(from: Unit, to: Unit, bonuses: AttackBonuses = {}, options: ProjectileOptions = {}): boolean {
     // up to 45? not sure what min hit is
-    this.damage = 20 + Math.floor(Random.get() * 25);
+    const { extraDamage = 0 } = to.incomingAttackRollModifiers({ attacker: from, weapon: this, bonuses });
+    this.damage = 20 + Math.floor(Random.get() * 25) + extraDamage;
     to.addProjectile(new Projectile(this, this.damage, from, to, bonuses.attackStyle, options));
     return true;
   }

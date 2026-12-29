@@ -26,7 +26,8 @@ import { ScytheOfVitur } from '../../../../osrs-sdk/src/content/weapons/ScytheOf
 import { TwistedBow } from '../../../../osrs-sdk/src/content/weapons/TwistedBow'
 import { BladeOfSaeldor } from '../../../../osrs-sdk/src/content/weapons/BladeOfSaeldor'
 import { CACHE_ASSETS, SEMANTIC_POSE_MAP } from '../../../../osrs-sdk/src/assets/CacheAssets'
-import { takeAnimation, hits, targetIndex } from './combat'
+import { takeHitsplats } from './client-effects'
+import { takeAnimation, hitsplats, targetIndex } from './combat'
 import { container } from '../packets'
 
 // Keep equipment and its bonuses on the same SDK player that runs movement
@@ -221,15 +222,16 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
     mask |= 1
     blocks.push(model.length, ...model.reverse().map(value => value+128))
   }
-  const damage = hits(player)
-  if (damage.length || reset) {
+  // An extra hitsplat, such as a Doom stack, comes before the damage.
+  const splats = [...takeHitsplats(),...hitsplats(player)]
+  if (splats.length || reset) {
     mask |= 0x20000
     blocks.push(127,0,0,0,Math.min(30,Math.ceil(player.currentStats.hitpoint*30/player.stats.hitpoint)))
   }
-  if (damage.length) {
+  if (splats.length) {
     mask |= 0x10000
-    blocks.push(128-damage.length)
-    for (const hit of damage) blocks.push(hit ? 16 : 12, ...smart(hit),0,4)
+    blocks.push(128-splats.length)
+    for (const [type,value] of splats) blocks.push(type, ...smart(value),0,4)
   }
   if (movedTwo) {
     mask |= 0x1000

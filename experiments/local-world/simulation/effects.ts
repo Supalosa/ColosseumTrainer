@@ -3,8 +3,10 @@ import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 import {Piety} from '../../../../osrs-sdk/src/content/prayers/Piety'
 import {RapidHeal} from '../../../../osrs-sdk/src/content/prayers/RapidHeal'
 import {Potion} from '../../../../osrs-sdk/src/sdk/gear/Potion'
+import {SanfewSerum} from '../../../../osrs-sdk/src/content/items/SanfewSerum'
 import {COLOSSEUM_ASSETS} from '../../../src/assets'
 import {sounds, sound} from '../headless'
+import {clientEffects} from './client-effects'
 
 // State belongs to one player, so retries discard cooldowns and pending effects.
 class Timers {
@@ -93,7 +95,18 @@ export function advanceTimers(player:Player) {
       player.currentStats[stat] -= Math.sign(diff)
     }
   }
-  if (player.eats.currentPotion) sound(2401)
+  const potion = player.eats.currentPotion
+  if (potion) sound(2401)
+  if (potion instanceof SanfewSerum) serumMessages(player,potion.doses)
+}
+
+// Traced lines, in order. Curing venom leaves poison, so it gives no immunity.
+function serumMessages(player:Player,doses:number) {
+  if (!player.poison.venomed) clientEffects.message("You're temporarily immunised against poison.")
+  clientEffects.message("You're cured from disease.")
+  clientEffects.message("You've become immunised against disease.")
+  clientEffects.message('You drink some of your Sanfew Serum.')
+  clientEffects.message(doses ? `You have ${doses} dose${doses===1 ? '' : 's'} of potion left.` : 'You have finished your potion.')
 }
 
 // Variable sound records (ID and client-cycle delay), then a fixed 24-byte trailer.

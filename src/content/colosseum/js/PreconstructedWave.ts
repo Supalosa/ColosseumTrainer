@@ -32,6 +32,10 @@ export type PreconstructedNpc = {
   y: number;
   /** A manticore's orb order, as Manticore.setAttackPattern takes it, such as "r" or "uMrm". */
   attackPattern: string | null;
+  /** Hitpoints it spawns with, out of its usual maximum. */
+  hp?: number;
+  /** A name for WavesRegion.preconstructedMob to find it by. */
+  key?: string;
 };
 
 const MAX_NPCS = 32;

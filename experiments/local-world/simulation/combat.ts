@@ -28,6 +28,7 @@ export function resetIndices() {
   byIndex.clear()
   nextIndex = 1
 }
+export const unitIndex = (unit:Unit) => indices.get(unit) ?? 0
 const animations = new WeakMap<Unit,number>()
 
 const weaponSpots = new WeakMap<Unit,number>()
@@ -58,10 +59,15 @@ export function targetIndex(player:Player) {
   return player.aggro ? indices.get(player.aggro) ?? -1 : -1
 }
 
+// While a tutorial holds the world, its last hits must not land again each frame.
+let held = false
+export function holdWorld(stopped:boolean) { held = stopped }
+const struck = (unit:Unit) => !held && unit.lastHitAgo === 0
+
 // The SDK resolves prayer protection and damage before setting lastHitAgo.
 // Keep simultaneous hits separate, including zero-damage blocks.
 export function hits(unit:Unit) {
-  if (unit.lastHitAgo !== 0) return []
+  if (!struck(unit)) return []
   return unit.incomingProjectiles.filter(p => p.remainingDelay === 0 && p.damage >= 0 &&
     !(p.options.cancelOnDeath && p.from?.isDying())).map(p=>p.damage)
 }
@@ -83,7 +89,7 @@ function npcAnimation(mob:Mob, id:number) {
   if (!anim) return -1
   if (pose < 0) {
     // An attack or death takes priority over a same-tick block.
-    return mob.lastHitAgo === 0 && 'defend' in anim && !mob.isDying() ? anim.defend : -1
+    return struck(mob) && 'defend' in anim && !mob.isDying() ? anim.defend : -1
   }
   if (mob instanceof SolHeredit) {
     // The manifest orders these by semantic pose. Its final two keys
@@ -246,7 +252,7 @@ function totalXp(skill:string) {
   return Math.min(200_000_000,13_034_431+Math.floor(experience.get(skill) ?? 0))
 }
 
-export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number, ground:number[]) {
+export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:number, phase:string, ticks:number, ground:number[], tutorial:number[]=[]) {
   byIndex.clear()
   // Allocate slots before resolving any launch on a spawn tick.
   for (const mob of mobs) {
@@ -267,7 +273,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + tutorial.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
@@ -336,6 +342,9 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   }
   out.set(sol,offset)
   offset += sol.length
-  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase),count],offset)
+  // The phase byte's top bit says a tutorial block precedes these three bytes.
+  out.set(tutorial,offset)
+  offset += tutorial.length
+  out.set([wave,['waiting','countdown','active','cleared','dead'].indexOf(phase) | (tutorial.length ? 128 : 0),count],offset)
   return out
 }

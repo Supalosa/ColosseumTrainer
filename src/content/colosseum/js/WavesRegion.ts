@@ -204,6 +204,7 @@ export class WavesRegion extends ColosseumRegion {
   private waveTick = 0;
   private preconstructedWave: PreconstructedWave | null = null;
   private importedReinforcements: ImportedReinforcements = "none";
+  private keyedMobs = new Map<string, Mob>();
 
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
     super(loadouts);
@@ -325,6 +326,12 @@ export class WavesRegion extends ColosseumRegion {
     // Only a wave-start layout matches a wave. A mid-fight snapshot gets none unless chosen.
     this.importedReinforcements = !wave ? "none"
       : wave.reinforcements ?? (wave.countdown ? reinforcementsForWave(waveForPreconstructed(wave.npcs)) : "none");
+  }
+
+  /** The living NPC a preconstructed wave gave this key. */
+  preconstructedMob(key: string): Mob | undefined {
+    const mob = this.keyedMobs.get(key);
+    return mob?.isDying() ? undefined : mob;
   }
 
   setImportedReinforcements(reinforcements: ImportedReinforcements) {
@@ -514,6 +521,7 @@ export class WavesRegion extends ColosseumRegion {
   }
 
   private spawnPreconstructedWave(player: Player, wave: PreconstructedWave) {
+    this.keyedMobs.clear();
     const waveMobs = wave.npcs.map((npc) => this.createPreconstructedMob(npc, wave.countdown));
     waveMobs.forEach((mob) => {
       mob.setAggro(player);
@@ -540,6 +548,8 @@ export class WavesRegion extends ColosseumRegion {
       default: throw new Error(`Unknown preconstructed NPC: ${npc.type}`);
     }
     if (mob instanceof Manticore && npc.attackPattern) mob.setAttackPattern(npc.attackPattern);
+    if (npc.hp !== undefined) mob.currentStats.hitpoint = npc.hp;
+    if (npc.key !== undefined) this.keyedMobs.set(npc.key, mob);
     return mob;
   }
 }

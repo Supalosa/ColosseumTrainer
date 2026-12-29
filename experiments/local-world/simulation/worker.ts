@@ -60,6 +60,7 @@ export function itemId(item:Item|null|undefined):number {
 // Appearance-only slots 6, 8 and 11 have no item container entry.
 const slots = ['helmet','cape','necklace','weapon','chest','offhand',null,
   'legs',null,'gloves','feet',null,'ring','ammo'] as const
+export const equipmentSlot = (name:string) => slots.findIndex(slot => slot === name)
 
 // Cache 2807 includes the Zeal effect from the recorded run.
 const prayerSounds:Record<number,number> = {
@@ -184,6 +185,8 @@ const prayers = [
   [29,'Eagle Eye'], [32,'Mystic Might'], [33,'Rigour'], [34,'Chivalry'],
   [35,'Zeal'], [36,'Augury'], [37,'Preserve']
 ] as const
+
+export const prayerComponent = (prayer:string) => prayers.find(([,name]) => name === prayer)?.[0] ?? 0
 
 let previousOverhead:number|undefined
 let previousTarget = -1

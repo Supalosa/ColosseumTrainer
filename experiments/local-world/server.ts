@@ -1,11 +1,15 @@
-import './simulation/random' // first, to seed rolls made while modules load
+import {reseed} from './simulation/random' // first, to seed rolls made while modules load
 import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
-import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId} from "./simulation/worker"
+import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppearance} from "./simulation/worker"
 import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
-import {watchAnimations,withNpcs,attack,experience} from "./simulation/combat"
+import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
+import {applySetup,findTutorial,startTutorial,tutorialBlock} from "./simulation/tutorial"
+import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
+import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
+import {AttackStylesController} from "../../../osrs-sdk/src/sdk/AttackStylesController"
 import {login,update} from "./packets"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
@@ -69,9 +73,14 @@ const copyAll = ({equipment,inventory,floor}:Attempt):Attempt => ({
 })
 const resume = self.nativeSession?.resume
 let reset = false
+// Opened with ?tutorial=<id>, every Start and Retry runs that tutorial.
+const tutorial = desktop && params.has('waves') ? findTutorial(params.get('tutorial')) : undefined
+let runner:TutorialRunner | undefined
+let tutorialPause = true
 function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
   sounds.length = 0
   const previous = waves
+  runner = undefined
   waves = createWaveRegion(number,south,aggressive)
   const flare = Number(params.get('solarFlare'))
   if (flare===1 || flare===2) waves.solarFlare = flare
@@ -132,6 +141,27 @@ function startClock() {
   setTimeout(wake,period)
 }
 
+/** Clear what would carry over from the last attempt and reseed, so the same input gives the same frames. */
+function resetAttempt(seed:number) {
+  resetIndices()
+  resetAppearance()
+  world.globalTickCounter = 0
+  AttackStylesController.controller.stylesMap = {}
+  reseed(seed)
+}
+
+/** Start or retry the tutorial from the gear and supplies set up before its first attempt. */
+function beginTutorial() {
+  if (waves!.phase === 'waiting')
+    attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves!)})
+  const wave = Math.min(waves!.getSelectedWave(),11) as WaveNumber // Wave 12 has its own arena.
+  prepareWave(wave)
+  applySetup(player,tutorial!.setup)
+  resetAttempt(tutorial!.seed)
+  waves!.start(wave,false,true,tutorial!.setup.wave)
+  runner = startTutorial(tutorial!,waves!,tutorialPause)
+}
+
 function walk(x:number,z:number) {
   if (self.walkable(x,z)) return player.moveTo(x+24,z+24)
   if (!Number.isInteger(x) || !Number.isInteger(z) || !self.pillar(x,z)) return
@@ -154,6 +184,13 @@ self.onmessage = ({data})=>{
     started = true
     return
   }
+  if (typeof data.tutorialPause === 'boolean') {
+    tutorialPause = data.tutorialPause
+    if (runner) runner.pausing = tutorialPause
+    return
+  }
+  if (Number.isInteger(data.dismiss)) return runner?.dismiss(data.dismiss)
+  if (tutorial && Number.isInteger(data.wave) && !data.setup) return beginTutorial()
   if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 12) {
     const south = data.south === true, aggressive = data.aggressive !== false
     // Preserve switches, potions and prayers set up in the waiting room.
@@ -187,8 +224,11 @@ if (self.nativeSession) self.nativeSession.snapshot = () => ({
 const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
 if (!resume) send(login(previous.x,previous.y))
 function tick() {
-  const ate = Boolean(player.eats.currentFood)
-  if (!waves || waves.phase !== 'dead') {
+  // A tutorial can stop the world. Frames keep flowing, so input still answers.
+  const held = runner?.hold() ?? false
+  holdWorld(held)
+  const ate = !held && Boolean(player.eats.currentFood)
+  if (!held && (!waves || waves.phase !== 'dead')) {
     if (desktop) {
       advanceTimers(player)
       arceuus(player).advance(player)
@@ -199,6 +239,8 @@ function tick() {
       if (player.isDying() || waves?.phase==='dead' || waves?.phase==='cleared') spells.thrall = undefined
       else spells.thrall?.tick()
     }
+    if (waves?.phase === 'active' && !player.isDying()) runner?.advance()
+    else if (waves?.phase !== 'countdown') runner?.stop()
   }
   if (waves?.getSelectedWave() === 12 && waves.phase === 'active' && waves.getWaveTick() === 0)
     reset = true // entering the inner arena is a teleport
@@ -207,7 +249,8 @@ function tick() {
     player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)
   if (desktop) {
     const npcs = waves && waves.phase !== 'dead' ? [...waves.mobs,...waves.newMobs] : []
-    send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player)))
+    send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player),
+      runner?.card ? tutorialBlock(runner.card,held) : []))
     reset = false
   } else send(body)
   previous = {...player.location}

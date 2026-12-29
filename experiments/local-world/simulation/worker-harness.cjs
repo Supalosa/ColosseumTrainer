@@ -2,7 +2,24 @@
 const assert = require('node:assert/strict')
 const nodeWorker = require('./node-worker.cjs')
 
+// A tutorial card, written by simulation/tutorial.ts.
+function decodeCard(block) {
+  let cursor = 0
+  const byte = () => block[cursor++], word = () => { cursor += 2; return block.readUInt16BE(cursor-2) }
+  const id = word(), flags = byte(), left = byte(), length = word()
+  const text = block.toString('utf8',cursor,cursor += length)
+  const targets = Array.from({length:byte()},() => [['tile','npc','item','worn','prayer','tab'][byte()],word(),word()])
+  assert.equal(cursor,block.length)
+  return {id,paused:Boolean(flags & 1),held:Boolean(flags & 8),top:Boolean(flags & 16),end:[undefined,'pass','fail'][flags>>1 & 3],left:left===255 ? null : left,text,targets}
+}
+
 function decode(frame) {
+  if (frame.at(-2) & 128) {
+    const end = frame.length-5, start = end-frame.readUInt16BE(end)
+    const plain = Buffer.concat([frame.subarray(0,start),frame.subarray(-3)])
+    plain[plain.length-2] &= 127
+    return {...decode(plain),card:decodeCard(frame.subarray(start,end))}
+  }
   const [wave,phase,count] = frame.subarray(-3)
   const footer = wave===12 ? frame.length-5-frame.readUInt16BE(frame.length-5) : frame.length-3
   let message='', feedback='', lasers=[], ground=[]
@@ -52,7 +69,7 @@ function decode(frame) {
   const spells = {duration,cooldown,charges,deathCooldown,result}
   const end = trailer-10-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end)}
+  return {wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end),bytes:frame}
 }
 
 module.exports = function desktopWorker(search="?desktop") {

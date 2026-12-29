@@ -14,6 +14,15 @@ A Start message (`{wave}`) can carry `preconstructed`, a
 those instead of the wave's lineup. An invalid one starts the selected wave.
 Without `reinforcements`, a countdown wave gets those of the wave whose
 opening lineup it matches, and others get none.
+
+Add `&tutorial=<id>` to run a scripted lesson from
+`src/content/colosseum/js/tutorials` on every Start. A lesson is one file with
+its setup and callouts, listed in that folder's `index.ts`. The SDK's
+`Tutorial.ts` documents triggers, pauses and conditions. A client draws the
+card and targets from the block `simulation/tutorial.ts` adds to each frame
+while a card shows, and answers with `{dismiss: <card id>}`. It can send
+`{tutorialPause: false}` to keep the wave running behind cards.
+
 Run `npm run test:worker` to build and exercise the protocol without Java.
 
 Pass a different output directory with `npm run build:worker -- /path/to/out`.

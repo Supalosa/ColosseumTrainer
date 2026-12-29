@@ -6,6 +6,8 @@ export const shamanShuffle: Tutorial = {
   id: "shaman-shuffle",
   title: "Shaman shuffle",
   summary: "Bring a shaman out from behind a manticore by stepping south and back north.",
+  level: "beginner",
+  difficulty: 1,
   seed: 7,
   setup: {
     wave: {

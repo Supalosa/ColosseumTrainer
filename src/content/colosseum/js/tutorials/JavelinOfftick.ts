@@ -27,6 +27,8 @@ export const javelinOfftick: Tutorial = {
   id: "javelin-offtick",
   title: "Javelin offtick",
   summary: "Move so a javelin fires one tick before a manticore, then switch prayers for each shot.",
+  level: "beginner",
+  difficulty: 2,
   seed: 7,
   setup: {
     wave: {

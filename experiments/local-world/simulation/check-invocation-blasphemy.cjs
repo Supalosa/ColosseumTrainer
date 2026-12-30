@@ -32,8 +32,12 @@ assert.deepEqual(nextHit(fight('serpent-shaman',0.05,{blasphemy:3})),[1,0])
 // Two hits on one tick are rounded separately: 9 and 9, where 18 would drain 9.
 assert.deepEqual(nextHit(fight('manticore',0.25,{mantimayhem:1,blasphemy:3})),[18,6])
 
-// The falling javelin does not count. Every normal throw misses.
-assert.deepEqual(nextHit(fight('javelin-colossus',MISS,{blasphemy:3})),[45,0])
+// The falling javelin drains too. Every normal throw misses.
+assert.deepEqual(nextHit(fight('javelin-colossus',MISS,{blasphemy:3})),[45,27])
+
+// So does a Solar Flare. The far, passive jaguar never attacks.
+assert.deepEqual(nextHit(start(MISS,{wave:11,aggressive:false,invocations:{solarflare:1,blasphemy:3},preconstructed:{player:{x:19,y:20},
+  countdown:false,reinforcements:'none',npcs:[{type:'jaguar-warrior',x:33,y:28,attackPattern:null}]}})),[19,9])
 
 // Running out stops at 0, and the prayer goes off two ticks later.
 {

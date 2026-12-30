@@ -48,10 +48,10 @@ const losses = (arena,hp,ticks) => Array.from({length:ticks},()=>{ const loss = 
   assert(rotation<4)
   assert.deepEqual(land.effects.filter(([kind])=>kind==='areaSound'),[['areaSound',7973,toX,toY,15,1]])
 
-  // Beside the pool is safe. On it, every second tick hurts until the player leaves.
+  // Beside the pool is safe. On it, every tick hurts until the player leaves.
   assert(losses(arena,land.hp,4).every(loss=>loss<=0))
   let hp = arena.step(walk(toX,toY)).hp
-  assert.deepEqual(losses(arena,hp,5),[POOL_HIT,0,POOL_HIT,0,POOL_HIT])
+  assert.deepEqual(losses(arena,hp,4),[POOL_HIT,POOL_HIT,POOL_HIT,POOL_HIT])
   arena.send(walk(toX-1,toY))
   hp = arena.step().hp
   assert(losses(arena,hp,3).every(loss=>loss<=0))

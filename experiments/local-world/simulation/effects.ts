@@ -78,6 +78,16 @@ export class TimedPotion extends Potion {
   }
 }
 
+export class RangingPotion extends Potion {
+  get cacheItemId() { return 2444 }
+
+  override drink(player:Player) {
+    super.drink(player)
+    const boost = Math.floor(player.stats.range*.1)+4
+    player.currentStats.range = Math.min(player.currentStats.range,player.stats.range)+boost
+  }
+}
+
 // Run before the SDK applies queued drinks. A fresh dose reports 500 on its first tick.
 export function advanceTimers(player:Player) {
   const state = timers(player)

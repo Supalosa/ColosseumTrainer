@@ -1,5 +1,5 @@
 import {arceuus} from './arceuus'
-import {timers,TimedPotion} from './effects'
+import {timers,RangingPotion,TimedPotion} from './effects'
 import {sound} from '../headless'
 import { Potion } from '../../../../osrs-sdk/src/sdk/gear/Potion'
 import { SeekingDragonArrows } from '../../../../osrs-sdk/src/content/equipment/SeekingDragonArrows'
@@ -54,6 +54,7 @@ export function itemId(item:Item|null|undefined):number {
   if (item instanceof NecklaceOfRupture) return 33639
   if (item instanceof VenatorBow) return 27610
   if (item instanceof UltorRing) return 28307 // SDK ID 25485 is the beta item.
+  if (item instanceof RangingPotion && item.doses<4) return 175-item.doses*2 // 169, 171 and 173.
   if (item instanceof Potion) return id + (4-item.doses)*(id===22461 || item instanceof TimedPotion ? 3 : 2)
   return id
 }

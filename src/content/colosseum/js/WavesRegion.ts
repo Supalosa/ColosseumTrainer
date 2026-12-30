@@ -210,6 +210,8 @@ export class WavesRegion extends ColosseumRegion {
   private keyedMobs = new Map<string, Mob>();
   /** The invocations active in this wave. */
   invocations: Invocation[] = [];
+  /** Up to two of the wave's NPCs to put on the south spawns, by type. The others then avoid both. */
+  southSpawns: PreconstructedNpc["type"][] = [];
   clientEffects: ClientEffects = noClientEffects;
 
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
@@ -452,11 +454,15 @@ export class WavesRegion extends ColosseumRegion {
       (spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, 4),
     );
     const forceDoubleSouth = colosseumSettings.getSnapshot().forceDoubleSouth;
-    const forcedSpawns = forceDoubleSouth
-      ? [SOUTH_SPAWN_1, SOUTH_SPAWN_2].slice(0, randomizedMobs.length)
-      : [];
+    const southSpawns = [SOUTH_SPAWN_1, SOUTH_SPAWN_2];
+    const southMobs = this.takeSouthMobs(randomizedMobs);
+    randomizedMobs.unshift(...southMobs);
+    const forcedSpawns = southMobs.length
+      ? shuffle(southSpawns).slice(0, southMobs.length)
+      : forceDoubleSouth ? southSpawns.slice(0, randomizedMobs.length) : [];
+    const reservedSpawns = southMobs.length ? southSpawns : forcedSpawns;
     const remainingSpawns = shuffle(eligibleSpawns.filter(
-      (spawn) => !forcedSpawns.some((forced) => sameLocation(spawn, forced)),
+      (spawn) => !reservedSpawns.some((reserved) => sameLocation(spawn, reserved)),
     ));
     const allocatedSpawns = [...forcedSpawns, ...remainingSpawns];
     if (allocatedSpawns.length < randomizedMobs.length) {
@@ -478,6 +484,20 @@ export class WavesRegion extends ColosseumRegion {
     this.spawnEligibilityPlayerLocation = null;
     this.wavePhase = "active";
     this.reinforcementTicks = REINFORCEMENT_DELAY_TICKS;
+  }
+
+  /** Remove the NPCs chosen for the south spawns from the wave's and return them. */
+  private takeSouthMobs(mobs: Mob[]): Mob[] {
+    const pools: Partial<Record<PreconstructedNpc["type"], Mob[]>> = {
+      "serpent-shaman": this.waveMobPool.shaman,
+      "javelin-colossus": this.waveMobPool.javelin,
+      manticore: this.waveMobPool.manticore,
+      "shockwave-colossus": this.waveMobPool.shockwave,
+    };
+    return this.southSpawns.slice(0, 2).flatMap((type) => {
+      const index = mobs.findIndex((mob) => pools[type]?.includes(mob));
+      return index < 0 ? [] : mobs.splice(index, 1);
+    });
   }
 
   protected override async preloadEncounter() {

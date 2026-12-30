@@ -211,6 +211,8 @@ self.onmessage = ({data})=>{
     const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)
     // A Start without its own invocations uses the page's Solar Flare tier.
     if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
+    // The NPCs a Start wants on the south spawns, by type.
+    if (!data.setup) waves.southSpawns = Array.isArray(data.southSpawns) ? data.southSpawns : []
     if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed)) reset = true
     return
   }

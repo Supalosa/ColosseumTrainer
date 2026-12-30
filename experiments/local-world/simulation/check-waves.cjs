@@ -225,6 +225,22 @@ for (let t=1;t<=10;t++) {
   assert.equal(frame.shots.length,0)
 }
 
+// A Start can choose which NPCs take the south spawns. The rest avoid them.
+{
+  const south = m => m.x === 1821 && m.y === 3103 || m.x === 1824 && m.y === 3099
+  for (const [southSpawns, ids] of [
+    [['shockwave-colossus'],[12819]],
+    [['manticore','manticore'],[12818,12818]],
+    [['shockwave-colossus','javelin-colossus'],[12817,12819]],
+  ]) for (let attempt=0; attempt<20; attempt++) {
+    const world = require('./worker-harness.cjs')('?desktop&waves')
+    world.send({wave:11,aggressive:false,southSpawns})
+    let state
+    for (let i=0; i<6; i++) state = world.step()
+    assert.deepEqual(state.mobs.filter(south).map(m=>m.id).sort(),ids)
+  }
+}
+
 // XP is sent on the attack roll. Impact, boosts, and resetting the
 // encounter must neither repeat the award nor reset session progress.
 for (const [slot,item,delay,expected] of [

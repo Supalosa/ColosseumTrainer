@@ -1,4 +1,4 @@
-import {randomSeed,reseed} from './simulation/random' // first, to seed rolls made while modules load
+import {randomSeed,reseed,seed as currentSeed} from './simulation/random' // first, to seed rolls made while modules load
 import {arceuus} from './simulation/arceuus'
 import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
 import {sounds} from './headless'
@@ -9,6 +9,10 @@ import {readInvocations} from "../../src/content/colosseum/js/invocations"
 import {clientEffects,effectsBlock} from "./simulation/client-effects"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
+import {catalog,createItem,editSetup,editsSetup,lessonPotions,potionBits,restoreSetup,setPotions,slots,topUp,usesSetup} from "./simulation/loadouts"
+import {beginAttempt,countTick,exportWave,hashFrame,observePhase,recordMessage,replayHandler} from "./simulation/replay"
+import type {Attempt as ReplayAttempt} from "./simulation/replay-codec"
+import {TUTORIALS} from "../../src/content/colosseum/js/tutorials"
 import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
 import type {Tutorial} from "../../src/content/colosseum/js/tutorials"
 import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
@@ -28,10 +32,12 @@ import {ProtectMelee} from '../../../osrs-sdk/src/content/prayers/ProtectMelee'
 
 type Snapshot = {x:number,y:number,wave:number,xp:[string,number][]}
 declare const self: DedicatedWorkerGlobalScope & {
-  nativeSession?: {resume?:Snapshot, snapshot?:()=>Snapshot}
+  session?: {resume?:Snapshot, snapshot?:()=>Snapshot}
   pillar(x:number,z:number):boolean
   walkable(x:number,z:number):boolean
   spawn:[number,number]
+  catalog?:ReturnType<typeof catalog>
+  replayWave():Promise<string>
 }
 importScripts('arena.js')
 class Arena extends Region {
@@ -74,11 +80,14 @@ const copyAll = ({equipment,inventory,floor}:Attempt):Attempt => ({
   inventory:inventory.map(copy),
   floor:floor.map(copy)
 })
-const resume = self.nativeSession?.resume
+const resume = self.session?.resume
 let reset = false
+// The wave the current fresh player was built for, for its replay record.
+let prepared = {wave:10,south:false,aggressive:true}
 let runner:TutorialRunner | undefined
 let tutorialPause = true
 function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
+  prepared = {wave:number,south,aggressive}
   sounds.length = 0
   const previous = waves
   runner = undefined
@@ -98,6 +107,7 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
     player = carry
   } else {
     configureDesktopPrayers(player)
+    if (usesSetup()) restoreSetup(player)
     watchAnimations(player)
     if (restored) {
       player.setUnitOptions({equipment:restored.equipment,inventory:restored.inventory})
@@ -111,7 +121,7 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
   reset = true
 }
 if (desktop && params.has('waves')) {
-  // A restarted browser client needs a fresh login and matching first frame.
+  // A restarted client needs a fresh login and matching first frame.
   // Never replay a partial combat tick against a new player or NPC table.
   const requested = Number(params.get('setupWave'))
   const initialWave = Number.isInteger(requested) && requested >= 1 && requested <= 12 ? requested : 10
@@ -122,6 +132,7 @@ if (desktop && params.has('waves')) {
   configureDesktopPrayers(player)
   desktopLoadout(player)
 }
+let paused = false
 // Keep deadlines on a monotonic clock. Pay back ordinary timer jitter, but
 // rebase after a suspended tab so a stall never triggers a burst of ticks.
 function startClock() {
@@ -130,7 +141,7 @@ function startClock() {
   function wake() {
     const now = performance.now()
     if (now >= due) {
-      tick()
+      if (!paused) tick()
       due += period
       const finished = performance.now()
       if (due-finished < period*0.75) due = finished+period
@@ -149,15 +160,57 @@ function resetAttempt(seed:number) {
   reseed(seed)
 }
 
+/** What a replay needs to rebuild the fresh player: its seed, setup, tile and session XP. Null if a link cannot hold it. */
+function describeAttempt(seed:number):ReplayAttempt|null {
+  const gear = [...slots.map(slot => itemId(player.equipment[slot])),...player.inventory.map(itemId)]
+  const floor = floorItems(waves!).map(item => [itemId(item),item.groundLocation.x,item.groundLocation.y] as [number,number,number])
+  if (gear.length !== 39 || [...gear,...floor.map(([id]) => id)].some(id => createItem(id) === undefined)) return null
+  return {seed,...prepared,reset,tile:[previous.x,previous.y],
+    xp:[...experience].map(([skill,xp]) => [skill,Math.round(xp*10)] as [string,number]),gear,floor,potions:potionBits()}
+}
+
+/** Each fresh player from setup begins an attempt: at load, at a restart and at a retry. */
+function startAttempt(trigger:unknown,seed=randomSeed()) {
+  resetAttempt(seed)
+  beginAttempt(describeAttempt(seed),trigger)
+}
+
+/** Rebuild a replay's attempt, then reset as the live one did, so both continue from the same state. */
+function applyAttempt(a:ReplayAttempt) {
+  const fresh = (id:number) => createItem(id) ?? null
+  attempt = {
+    equipment:Object.fromEntries(slots.map((slot,i) => [slot,fresh(a.gear[i])])) as UnitEquipment,
+    inventory:a.gear.slice(slots.length).map(fresh),
+    floor:a.floor.map(([id,x,y]) => Object.assign(fresh(id)!,{groundLocation:{x,y}}))
+  }
+  setPotions(a.potions)
+  prepareWave(a.wave,a.south,a.aggressive)
+  previous = {x:a.tile[0],y:a.tile[1]}
+  reset = a.reset
+  experience.clear()
+  for (const [skill,tenths] of a.xp) experience.set(skill,tenths/10)
+  resetAttempt(a.seed)
+  beginAttempt(a,null)
+}
+
+// The client's lesson library, and the running tutorial until the player passes it.
+let library:MessagePort | undefined
+let playing:string | null = null
+let lesson = ''
 /** Start or retry the tutorial from the gear and supplies set up before its first attempt. */
 function beginTutorial(tutorial:Tutorial) {
   if (waves!.phase === 'waiting')
     attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves!)})
   const wave = Math.min(waves!.getSelectedWave(),11) as WaveNumber // Wave 12 has its own arena.
   prepareWave(wave)
+  // A lesson scripts its own player, whatever potions the setup has.
+  lessonPotions(player)
   applySetup(player,tutorial.setup)
   resetAttempt(tutorial.seed)
   waves!.start(wave,false,true,tutorial.setup.wave)
+  // Replays cannot store a tutorial yet, so its attempt has no record to share.
+  beginAttempt(null,{wave})
+  playing = lesson = tutorial.id
   runner = startTutorial(tutorial,waves!,tutorialPause)
 }
 
@@ -176,8 +229,34 @@ function walk(x:number,z:number,invertRun:boolean) {
   }
 }
 
+if (params.has('catalog')) self.catalog = catalog()
 let started = false
-self.onmessage = ({data})=>{
+// Lets a client compare the messages it sent with those handled here.
+let receipts:MessagePort | undefined
+let handled = 0
+self.onmessage = ({data,ports})=>{
+  // Every message without a port is a game frame, so answers that are
+  // not frames go to the port that came with the request.
+  if (data?.replayExport === true) {
+    exportWave(!!resume).then(replay => ports?.[0]?.postMessage({replay}),error => ports?.[0]?.postMessage({error:error.message}))
+    return
+  }
+  if (data?.listTutorials === true) {
+    library = ports?.[0]
+    library?.postMessage(TUTORIALS.map(({id,title,summary,level,difficulty}) => ({id,title,summary,level,difficulty})))
+    return
+  }
+  if (typeof data?.paused === 'boolean') {
+    paused = data.paused
+    return
+  }
+  handle(data)
+  if (data === 'start') receipts = ports?.[0]
+  else handled++
+  receipts?.postMessage(handled)
+}
+function handle(data:any) {
+  recordMessage(data)
   if(data==='start'){
     if (!started) startClock()
     started = true
@@ -196,6 +275,14 @@ self.onmessage = ({data})=>{
   // A Start can name a tutorial to run instead of the wave. An unknown one starts the wave.
   const tutorial = waves && Number.isInteger(data.wave) && !data.setup && findTutorial(data.tutorial)
   if (tutorial) return beginTutorial(tutorial)
+  if (desktop && editsSetup(data)) {
+    // The hotkey lesson has a bank chest too, among NPCs that never attack.
+    if (runner ? lesson === 'calibrating-hotkeys' : !waves || waves.phase === 'waiting' || waves.phase === 'cleared')
+      editSetup(player,data,waves?.phase === 'cleared')
+    return
+  }
+  // Boosts fade while the player gets ready, so Start brings the setup's potions back to full.
+  if (desktop && usesSetup() && waves?.phase === 'waiting' && Number.isInteger(data.wave) && !data.setup) topUp(player)
   if (desktop && Number.isInteger(data.wave) && data.wave >= 1 && data.wave <= 12) {
     const south = data.south === true, aggressive = data.aggressive !== false
     // Preserve switches, potions and prayers set up in the waiting room.
@@ -205,11 +292,14 @@ self.onmessage = ({data})=>{
     if (runner) reseed(randomSeed())
     if (!data.setup && waves?.phase === 'waiting')
       attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves)})
-    else prepareWave(data.wave,south,aggressive,carry)
+    else {
+      prepareWave(data.wave,south,aggressive,carry)
+      if (!carry) startAttempt(data)
+    }
     // A preconstructed wave places its own NPCs and player tile. The client
     // already checked it; an invalid one starts the selected wave instead.
     const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)
-    // A Start without its own invocations uses the page's Solar Flare tier.
+    // A Start without its own invocations uses the worker URL's Solar Flare tier.
     if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
     // The NPCs a Start wants on the south spawns, by type.
     if (!data.setup) waves.southSpawns = Array.isArray(data.southSpawns) ? data.southSpawns : []
@@ -229,13 +319,18 @@ self.onmessage = ({data})=>{
 
 // Teleports are relative to the last tile sent, even across worker swaps.
 let previous = resume ? {x:resume.x,y:resume.y} : {...player.location}
-if (self.nativeSession) self.nativeSession.snapshot = () => ({
+if (self.session) self.session.snapshot = () => ({
   x:previous.x,y:previous.y,wave:waves!.getSelectedWave(),xp:[...experience]
 })
 let sentPoison = 0
-const send = (body:Uint8Array) => self.postMessage(body,[body.buffer])
+const send = (body:Uint8Array) => {
+  hashFrame(body)
+  self.postMessage(body,[body.buffer])
+}
 if (!resume) send(login(previous.x,previous.y))
+if (!resume && waves) startAttempt(null,currentSeed()) // a seed in the worker URL applies here
 function tick() {
+  countTick()
   // A tutorial can stop the world. Frames keep flowing, so input still answers.
   const held = runner?.hold() ?? false
   holdWorld(held)
@@ -268,5 +363,15 @@ function tick() {
     reset = false
   } else send(body)
   previous = {...player.location}
+  observePhase(waves?.phase)
+  // Tell the client's library once per attempt that the player passed.
+  if (playing && runner?.card?.end === 'pass') {
+    library?.postMessage({completed:playing})
+    playing = null
+  }
+}
+self.replayWave = () => exportWave(!!resume)
+if (params.has('replay')) {
+  self.onmessage = replayHandler(handle,tick,applyAttempt)
 }
 tick()

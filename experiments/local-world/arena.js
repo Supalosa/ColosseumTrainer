@@ -1,4 +1,4 @@
-// Full Fortis floor, before Sol's inner walls are raised. These inclusive
+// Full arena floor, before Sol's inner walls are raised. These inclusive
 // extents are the reachable interior of WavesRegion.ts's perimeter and gates.
 // Rows use trainer coordinates, starting at y=10. The end gates are separate.
 const arenaRows = [

@@ -14,7 +14,7 @@ export function parryClick(slot: EquipmentTypes) {
   return true
 }
 
-// Java owns the playback lifetime. Keep the offsets from the SDK constructor.
+// The client owns the playback lifetime. Keep the offsets from the SDK constructor.
 export class GraphicsObject {
   constructor(readonly region: Region, readonly location: {x:number,y:number},
     readonly spotAnimId:number, readonly options:{height?:number,delay?:number}) {}

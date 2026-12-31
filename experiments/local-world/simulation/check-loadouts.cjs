@@ -1,0 +1,129 @@
+const assert = require('node:assert/strict')
+const nodeWorker = require('./node-worker.cjs')
+const {decode} = require('./worker-harness.cjs')
+
+let now=0, tick, frame
+const worker = nodeWorker('?desktop&waves&setups&catalog',{
+  performance:{now:()=>now},
+  setTimeout(fn,ms) { tick=()=>{ now+=ms; fn() } },
+  postMessage(data) { frame=Buffer.from(data) }
+})
+const send = data=>worker.onmessage({data})
+const {items,presets:[waves,sol,mid]} = worker.catalog
+const inventory = slot=>Math.max(0,decode(frame).player.readUInt16LE(28+slot*3)-1)
+const floor = ()=>decode(frame).items.map(item=>item.id)
+function gear() {
+  const body=decode(frame).player
+  return [0,1,2,3,4,5,7,9,10,12,13].map(slot=>Math.max(0,body.readUInt16LE(body.length-48+slot*3)-1))
+    .concat(Array.from({length:28},(_,i)=>inventory(i)))
+}
+send('start')
+assert.deepEqual(gear(),Array.from(waves.ids))
+// Fill the preset's empty slots, so the next shark lands under the player.
+const empty=[...waves.ids.slice(11).keys()].filter(i=>!waves.ids[11+i])
+const full=waves.ids.map((id,i)=>i>=11 && !id ? 385 : id)
+for (const _ of empty) send({spawn:385})
+send({spawn:385})
+send({drop:4,item:385})
+tick()
+assert.deepEqual(gear(),Array.from(full))
+assert.deepEqual(floor(),[385])
+send({drop:4,item:29801})
+send({spawn:999999})
+tick()
+assert.equal(inventory(4),0)
+for (const {id,name} of items) {
+  assert.ok(name)
+  send({spawn:id})
+  tick()
+  assert.equal(inventory(4),id,name)
+  send({drop:4,item:id})
+}
+send({loadout:sol.ids})
+tick()
+assert.deepEqual(gear(),Array.from(sol.ids))
+// Dropped items stay on the floor, as in the game.
+assert.deepEqual(floor(),[385,29801,...items.map(item=>item.id)])
+for (const [slot,item] of [[0,385],[5,22322],[12,-1],[15,999999]]) {
+  const invalid=sol.ids.slice()
+  invalid[slot]=item
+  send({loadout:invalid})
+  tick()
+  assert.deepEqual(gear(),Array.from(sol.ids))
+}
+// The last row is free, so the shark lands in slot 24.
+send({loadout:waves.ids.map((id,i)=>i<11+24 ? id : 0)})
+send({spawn:385})
+send({drag:24,to:26,item:385,other:0})
+send({equip:0,item:23995})
+send({eat:17,item:6685})
+tick()
+const custom=gear()
+assert.equal(custom[3],23995)
+assert.equal(inventory(26),385)
+assert.equal(inventory(17),6687)
+send({loadout:custom})
+send({wave:2})
+tick()
+const started=floor()
+send({loadout:waves.ids})
+send({drop:26,item:385})
+send({spawn:385})
+tick()
+// Only the drop applies in combat. Restarting returns the shark to slot 26
+// and leaves the floor as it was at the start.
+assert.deepEqual(gear(),custom.map((id,i)=>i===11+26 ? 0 : id))
+assert.deepEqual(floor(),[...started,385])
+send({wave:2,setup:true})
+tick()
+assert.deepEqual(gear(),custom)
+assert.deepEqual(floor(),started)
+// A setup's potions: attack, strength, defence, ranged and magic levels, then the two divine timers.
+const levels = () => { const {levels,combat,ranged}=decode(frame); return [...levels,combat>0,ranged>0] }
+const usual=[118,118,118,112,99,false,false]
+assert.deepEqual(levels(),usual)
+assert.deepEqual([mid.ids[1],mid.ids[3],mid.midWave],[28951,20997,true])
+for (const {potions} of [waves,sol,mid]) assert.deepEqual([...potions],[23685,23733])
+send({loadout:mid.ids,potions:[23733]})
+tick()
+assert.deepEqual(gear(),Array.from(mid.ids))
+assert.deepEqual(levels(),[99,99,99,112,99,false,true])
+for (let i=0;i<250;i++) tick()
+assert.deepEqual(levels(),[99,99,99,112,99,false,true])
+send({loadout:mid.ids,potions:[2444]})
+tick()
+assert.deepEqual(levels(),[99,99,99,112,99,false,false])
+send({loadout:mid.ids,potions:[12695,999999]})
+tick()
+assert.deepEqual(levels(),[118,118,118,99,99,false,false])
+for (let i=0;i<250;i++) tick()
+assert(levels()[0]<118)
+// Start brings them back to full, a restart gives them again, and a plain preset leaves them alone.
+send({wave:2})
+tick()
+assert.deepEqual(levels(),[118,118,118,99,99,false,false])
+send({wave:2,setup:true})
+tick()
+assert.deepEqual(levels(),[118,118,118,99,99,false,false])
+send({loadout:sol.ids})
+tick()
+assert.deepEqual(levels(),[118,118,118,99,99,false,false])
+send({loadout:sol.ids,potions:[]})
+tick()
+assert.deepEqual(levels(),[99,99,99,99,99,false,false])
+// A ranging potion boosts ranged alone, a dose at a time, and its lower doses have IDs of their own.
+send({loadout:[...sol.ids.slice(0,11),2444,...Array(27).fill(0)],potions:[]})
+tick()
+for (const [item,left] of [[2444,169],[169,171],[171,173],[173,0]]) {
+  send({eat:0,item})
+  for (let i=0;i<4;i++) tick()
+  assert.equal(inventory(0),left)
+  assert.deepEqual(levels(),[99,99,99,112,99,false,false])
+}
+send({loadout:[...sol.ids.slice(0,11),169,171,173,...Array(25).fill(0)]})
+tick()
+assert.deepEqual([0,1,2].map(inventory),[169,171,173])
+send({wave:2,tutorial:'shaman-shuffle'})
+tick()
+assert.deepEqual(levels(),usual,'a lesson ignores the setup')
+console.log(items.length+' spawnable items, potions, drop, drag, preset validation, combat lock and restart passed')

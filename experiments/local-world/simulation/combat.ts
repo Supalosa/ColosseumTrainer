@@ -78,7 +78,7 @@ export const hitsplats = (unit:Unit) =>
   landed(unit).map(p => [p.attackStyle === 'venom' ? 65 : p.damage ? 16 : 12,p.damage])
 
 // Traced: the hit that kills a manticore also sends sound 599 to the player.
-// NpcPackets plays its area hit sound (600) on the client.
+// The client plays its area hit sound (600).
 const MANTICORE_DEATH = 599
 function manticoreSounds(mobs:Mob[]) {
   for (const mob of mobs)

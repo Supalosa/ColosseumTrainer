@@ -562,7 +562,7 @@ for (const roll of [0.31,0.79]) {
       assert.deepEqual(mob.orbs,expected)
       const shots = frame.shots.filter(shot=>shot.source===mob.index)
       assert.deepEqual(shots.map(shot=>shot.id),tick>=launch && tick<launch+3 ? [order[tick-launch]] : [])
-      // Java resolves each projectile against its own shooter's prior slots.
+      // A client resolves each projectile against its own shooter's prior slots.
       for (const shot of shots)
         assert.equal(previousCharges.get(shot.source).indexOf(shot.id),tick-launch)
       previousCharges.set(mob.index,mob.orbs)

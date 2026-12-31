@@ -268,8 +268,8 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
   const extra = previousOverhead === undefined && !reset ? initialState() : []
   previousOverhead = overhead
   previousEquipment = equipment
-  // WorldSession slices these three packet bodies from the final 58 bytes
-  // of each tick and forwards only those that have changed since last tick.
+  // The final 58 bytes of each tick are these three packet bodies, sent
+  // whether or not they changed.
   return Uint8Array.from([...body, ...blocks, ...extra,
     ...short(player.currentStats.run), ...container(94,equipment),
     173+128,0,0,0,Number(player.running),0]) // VARP_LARGE 173, LE-add key + ME value.

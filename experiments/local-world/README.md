@@ -2,8 +2,8 @@
 
 From the trainer root run `npm run build:worker`. The build uses the
 adjacent `../osrs-sdk` source checkout. Install its npm dependencies when
-working standalone. Fortis supplies both checkouts and dependencies when
-building from submodules.
+working standalone. A project that has both as submodules can supply the
+checkouts and dependencies itself.
 
 Deploy `out/server.js` and `out/arena.js` together. The worker imports
 `arena.js` relative to its URL. Start it with `server.js?desktop&waves`
@@ -29,9 +29,24 @@ player opens with `{tab: <index>}`, counting as `tabs` there does, and may save 
 key pressed for the tab a card names. It can send
 `{tutorialPause: false}` to keep the wave running behind cards.
 
-Run `npm run test:worker` to build and exercise the protocol without Java.
+Add `&setups` to the URL to start players in the first built-in setup of
+`simulation/loadouts.ts` instead of the trainer's own gear. With `&catalog`,
+`self.catalog` lists the setups, items and potions. While a wave waits or after
+it clears, `{loadout: ids, potions: ids}` puts on a setup, `{spawn: id}` adds an
+item, and `{withdraw: id, count}`, `{deposit: slot, item, count}` and
+`{removeWorn: true}` work a bank. A setup lists 11 worn items, then 28 carried.
+
+`{paused: true}` stops the clock until `false`. These messages answer on
+a port sent with them: `{listTutorials: true}` returns the lessons, then
+`{completed: id}` for each one passed. `{replayExport: true}` returns the last
+finished wave as `{replay: text}`, or `{error}`. `start` returns a count of the
+messages handled, after each one. To check a replay, send `{verify: text}` to a
+worker opened with the same URL and `&replay`. It answers with `{inflated: true}`
+when every frame matches. Bump `SIM_VERSION` in `simulation/replay.ts` when
+the simulation changes.
+
+Run `npm run test:worker` to build and exercise the protocol in Node, without a client.
 
 Pass a different output directory with `npm run build:worker -- /path/to/out`.
-The separate Fortis repository owns the Java client, browser runtime,
-native launcher and static deployment. Update its trainer and SDK submodule
-pins together when changing the protocol.
+Clients live in their own repositories. One that pins the trainer and SDK
+should update both pins together when the protocol changes.

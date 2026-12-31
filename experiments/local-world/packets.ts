@@ -1,4 +1,4 @@
-// Local envelope. WorldSession translates stat, varp and item records for revision 243.
+// Local envelope. Stat, varp and item records follow revision 243's layouts.
 // The desktop worker appends appearance, movement and other state as needed.
 export function login(x:number,y:number) {
   const body = new Uint8Array(4608)

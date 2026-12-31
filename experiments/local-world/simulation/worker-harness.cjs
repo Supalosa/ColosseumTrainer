@@ -55,14 +55,14 @@ function decode(frame) {
     while (cursor<frame.length-5) ground.push([word(),word(),word(),word(),word()])
     assert.equal(cursor,frame.length-5)
   }
-  const start = footer - 30*count
+  const start = footer - 32*count
   const mobs = Array.from({length:count},(_,i) => {
-    const offset = start + 30*i
-    const [index,id,x,y,animation,hp,maxHp,a,b,c,d,facing,...orbs] =
-      Array.from({length:15},(_,j) => frame.readInt16BE(offset+2*j))
+    const offset = start + 32*i
+    const [index,id,x,y,animation,hp,maxHp,a,b,c,d,healed,facing,...orbs] =
+      Array.from({length:16},(_,j) => frame.readInt16BE(offset+2*j))
     const hits = [a,b,c,d].filter(hit=>hit>=0)
     const damage = hits.length ? hits.reduce((sum,n)=>sum+n) : -1
-    return {index,id,x,y,animation,hp,maxHp,damage,hits,facing,orbs}
+    return {index,id,x,y,animation,hp,maxHp,damage,hits,healed,facing,orbs}
   })
   const itemCount = frame.readUInt16BE(start-2)
   const itemStart = start - 2 - 6*itemCount

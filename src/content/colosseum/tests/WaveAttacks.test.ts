@@ -1,6 +1,6 @@
 import "../../../../test/setupFiles";
-import { Player, TestRegion } from "osrs-sdk";
-import { JaguarWarrior, Minotaur, MinotaurAnimations, SerpentShaman, ShockwaveColossus } from "../js/mobs";
+import { Manticore, Player, TestRegion } from "osrs-sdk";
+import { JaguarWarrior, JavelinColossus, Minotaur, MinotaurAnimations, SerpentShaman, ShockwaveColossus } from "../js/mobs";
 import { LineOfSightPillar1x1 } from "../js/mobs/LineOfSightPillar";
 import { serpentEndCycle } from "../js/mobs/SerpentShaman";
 import { shockwaveEndCycle } from "../js/mobs/ShockwaveColossus";
@@ -33,6 +33,20 @@ describe("Colosseum attack timing", () => {
     expect(shot.distance).toBe(distance);
     expect(endCycle(shot.distance)).toBe(end);
     expect(shot.totalDelay - 1).toBe(tick);
+  });
+
+  test.each([
+    [Minotaur, 21, 5],
+    [JavelinColossus, 101, 1],
+    [ShockwaveColossus, 101, 1],
+    [Manticore, 101, 1],
+  ] as const)("%p first regains Hitpoints on tick %i", (Npc, tick, amount) => {
+    const npc = new Npc(region, { x: 20, y: 20 }, {});
+    npc.currentStats.hitpoint = 100;
+    for (let t = 1; t < tick; t++) npc.timerStep();
+    expect(npc.currentStats.hitpoint).toBe(100);
+    npc.timerStep();
+    expect(npc.currentStats.hitpoint).toBe(100 + amount);
   });
 
   test("Jaguar claws roll three hits together", () => {

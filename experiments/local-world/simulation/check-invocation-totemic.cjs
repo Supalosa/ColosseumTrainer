@@ -64,8 +64,8 @@ let controlEnd
   for (let tick=1; tick<=22; tick++) {
     const next = arena.step()
     assert.deepEqual([totem(next).x,totem(next).y],[x,y])
-    const {hp,hits} = enemy(next)
-    const healed = hp-last+hits.reduce((sum,hit)=>sum+hit,0)
+    const {hp,hits,healed} = enemy(next)
+    assert.equal(healed,hp-last+hits.reduce((sum,hit)=>sum+hit,0))
     if (next.shots.some(shot=>shot.id===PROJECTILE && shot.source===totem(next).index && shot.target===index)) casts.push(tick)
     if (healed) {
       heals.push(tick)

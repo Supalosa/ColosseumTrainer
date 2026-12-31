@@ -64,6 +64,10 @@ export class Minotaur extends Mob {
     };
   }
 
+  override get healthRegeneration() {
+    return { amount: 5, ticks: 20 };
+  }
+
   override get attackSpeed() {
     return 5;
   }
@@ -95,7 +99,7 @@ export class Minotaur extends Mob {
       const middle = Math.floor(ally.size / 2);
       const tx = ally.location.x + middle, ty = ally.location.y - middle;
       if (!LineOfSight.hasLineOfSight(this.region, x, y, tx, ty, 1, HEAL_RANGE)) continue;
-      ally.currentStats.hitpoint = ally.stats.hitpoint;
+      ally.heal(ally.stats.hitpoint);
       this.didAttack(MinotaurAnimations.Heal);
       // A heal holds its next action, melee or heal, for two attack cycles.
       this.attackDelay = HEAL_DELAY;

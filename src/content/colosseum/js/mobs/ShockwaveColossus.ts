@@ -70,6 +70,10 @@ export class ShockwaveColossus extends Mob {
     };
   }
 
+  override get healthRegeneration() {
+    return { amount: 1, ticks: 100 };
+  }
+
   override get attackSpeed() {
     return 5;
   }

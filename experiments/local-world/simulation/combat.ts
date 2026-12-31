@@ -288,7 +288,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
-  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 30*count + sol.length + tutorial.length + effectsData.length + 3)
+  const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 32*count + sol.length + tutorial.length + effectsData.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
   let offset = frame.length
@@ -334,6 +334,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     // Trainer and client both anchor large NPCs at the south-west tile.
     for (const value of [index,id,1798+mob.location.x,3132-mob.location.y,npcAnimation(mob,id),
       mob.currentStats.hitpoint,mob.stats.hitpoint,...Array.from({length:4},(_,i)=>damage[i] ?? -1),
+      held ? 0 : mob.healed,
       // 0 faces nothing, 1 the player, and anything higher the NPC with that index plus one.
       mob instanceof HealingTotem && !mob.isDying() ? (indices.get(mob.enemy) ?? -1)+1
         : Number(facing === player && !mob.isDying() && !player.isDying()),...orbs]) {
@@ -345,7 +346,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   // these non-combat actors out of targeting, XP and wave completion.
   for (const [slot,flare] of flares.entries()) {
     const {x,y} = flare.location
-    for (const value of [firstFlareIndex+slot,12826,1798+x,3132-y,-1,0,0,-1,-1,-1,-1,0,-1,-1,-1]) {
+    for (const value of [firstFlareIndex+slot,12826,1798+x,3132-y,-1,0,0,-1,-1,-1,-1,0,0,-1,-1,-1]) {
       data.setUint16(offset,value)
       offset += 2
     }

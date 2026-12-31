@@ -72,8 +72,7 @@ export class HealingTotem extends Mob {
     DelayedAction.registerDelayedAction(new DelayedAction(() => {
       // Destroying the totem cancels a heal still in flight.
       if (this.currentStats.hitpoint <= 0 || enemy.dying >= 0 || enemy.currentStats.hitpoint <= 0) return;
-      const heal = enemy instanceof SolHeredit ? SOL_HEAL : Math.floor(enemy.stats.hitpoint * HEAL_FRACTION);
-      enemy.currentStats.hitpoint = Math.min(enemy.stats.hitpoint, enemy.currentStats.hitpoint + heal);
+      enemy.heal(enemy instanceof SolHeredit ? SOL_HEAL : Math.floor(enemy.stats.hitpoint * HEAL_FRACTION));
     }, HEAL_FLIGHT_TICKS));
   }
 

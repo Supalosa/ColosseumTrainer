@@ -105,7 +105,7 @@ class Arceuus {
     const {location,attacked} = this.thrall!
     const type = this.summon.id
     const pose = this.age===0 ? 13683+(type-10880)/3 : attacked ? this.summon.attack : -1
-    return [32004,type,1798+location.x,3132-location.y,pose,0,0,-1,-1,-1,-1,
+    return [32004,type,1798+location.x,3132-location.y,pose,0,0,-1,-1,-1,-1,0,
       target+1,-1,-1,-1]
   }
 }

@@ -101,6 +101,8 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
     // gear, stats, prayers, timers and tile, as in a continuous run.
     waves.removePlayer(player)
     carry.region = waves
+    const {thrall} = arceuus(carry)
+    if (thrall) thrall.region = waves
     carry.interruptCombat()
     carry.moveTo(carry.location.x,carry.location.y)
     waves.addPlayer(carry)
@@ -343,7 +345,7 @@ function tick() {
     world.tickWorld()
     if (desktop) {
       const spells = arceuus(player)
-      if (player.isDying() || waves?.phase==='dead' || waves?.phase==='cleared') spells.thrall = undefined
+      if (player.isDying() || waves?.phase==='dead') spells.thrall = undefined
       else spells.thrall?.tick()
     }
     if (waves?.phase === 'active' && !player.isDying()) runner?.advance()

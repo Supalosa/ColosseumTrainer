@@ -94,4 +94,33 @@ for (const [equip,item] of [[0,27610],[27,34715]]) {
   assert.equal(frames.flatMap(f=>f.shots).find(s=>s.id===1907).target,equip===0 ? 2 : 3)
 }
 
+// A thrall lives through a clear, can be cast after one, and follows into the next wave.
+for (const early of [true,false]) {
+  const {send,step,math} = create()
+  math.random = () => 0.4
+  send({wave:1,preconstructed:{player:{x:17,y:24},countdown:false,reinforcements:'none',
+    npcs:[{type:'serpent-shaman',x:19,y:24,attackPattern:null}]}})
+  let frame = step()
+  while(!frame.mobs.length) frame = step()
+  const target = frame.mobs[0].index
+  send({prayer:21}) // Protect from Magic
+  if(early) step({spell:195})
+  send({attack:target})
+  for(let i=0;i<60 && frame.phase!==3;i++) frame = step()
+  assert.equal(frame.phase,3)
+  if(!early) frame = step({spell:195})
+  assert.deepEqual(frame.mobs.map(m=>m.id),[10880])
+  for(let i=0;i<6;i++) frame = step()
+  const {duration} = frame.spells
+  assert(duration>100)
+  send({wave:2,aggressive:false})
+  let ticks = 0
+  do { frame = step(); ticks++ } while(frame.phase!==2)
+  assert.equal(frame.spells.duration,duration-ticks)
+  send({attack:frame.mobs[0].index})
+  let attacked = false
+  for(let i=0;i<20;i++) attacked ||= step().mobs.find(m=>m.id===10880).animation===11101
+  assert(attacked)
+}
+
 console.log('Arceuus casts, replacement, expiry, attacks, Death Charge and reset passed')

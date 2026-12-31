@@ -66,6 +66,7 @@ export const COLOSSEUM_ASSETS = {
       },
     },
     healingTotem: { id: 12825, animations: { attack: 10828 } },
+    solCrystal: { id: 12824 },
     solHeredit: {
       id: 12821,
       animations: {
@@ -151,7 +152,7 @@ export const COLOSSEUM_ASSETS = {
     solPoolSpawn: { id: 8053 },
     solPoolShriek: { id: 8093 },
     solLaserCharge: { id: 8253 },
-    solLaserFire: { id: 8230 },
+    solLaserFire: { id: 8213 },
     varlColossiBossMeleeAttackTelegraphStab08: { id: 8047 },
     varlColossiBossDeathMetallicImpact10: { id: 8048 },
     varlColossiBossMeleeAttackTelegraphFootstep09: { id: 8051 },

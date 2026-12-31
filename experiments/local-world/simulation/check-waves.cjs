@@ -653,15 +653,15 @@ for (const tier of [1,2]) {
   const arena = require('./worker-harness.cjs')('?desktop&waves&solarFlare='+tier)
   arena.math.random = () => .1
   arena.send({wave:12})
-  const frames = Array.from({length:23},()=>arena.step()).slice(5)
+  const frames = Array.from({length:24},()=>arena.step()).slice(5)
   assert.equal(frames[2].mobs.length,1)
   assert.deepEqual(frames[3].mobs.slice(1).map(m=>[m.id,m.x,m.y]),[
     [12826,1823,3108],[12826,1826,3108],[12826,1823,3105],[12826,1826,3105]])
   assert.deepEqual(frames.slice(3,7).map(f=>f.mobs[1].x),[1823,1822,1822,1821])
   assert.equal(frames[12].mobs[1].y,tier===1 ? 3108 : 3109)
-  assert.equal(frames[14].mobs[0].animation,10885)
-  assert.deepEqual(frames.slice(14,18).map(f=>f.ground.length>0),[false,false,false,true])
-  assert(frames[17].ground.length>100)
+  assert.equal(frames[15].mobs[0].animation,10885)
+  assert.deepEqual(frames.slice(15,19).map(f=>f.ground.length>0),[false,false,false,true])
+  assert(frames[18].ground.length>100)
   assert.equal(arena.step({wave:1,setup:true}).mobs.length,0)
   arena.send({wave:1})
   const wave = Array.from({length:6},()=>arena.step()).pop()
@@ -678,12 +678,12 @@ send({attack:state.mobs[0].index})
 for (let t=1; t<=9; t++) {
   state = step()
   assert.equal(state.mobs.length,1)
-  if (t===6) {
+  if (t===5) {
     assert.equal(state.mobs[0].animation,10883)
     assert.match(state.message,/footwork/)
     assert(state.mobs[0].hp<1500)
   }
-  if (t===9) {
+  if (t===8) {
     assert(state.ground.length>0)
     assert.deepEqual(new Set(state.ground.map(([id])=>id)),new Set([2669,2670,2671]))
     const boss = state.mobs[0]
@@ -693,30 +693,90 @@ for (let t=1; t<=9; t++) {
       assert.deepEqual([delay,height],[2*radius,0])
     }
   } else assert.equal(state.ground.length,0)
-  assert.equal(state.hp,t===9 ? 64 : 99)
+  assert.equal(state.hp,t>=8 ? 68 : 99)
 }
 // Four scythe attacks cross 1,350 HP. A crystal appears, then pools
-// spawn under the player and begin dealing damage two ticks later.
-for (let t=10; t<=20; t++) state = step()
+// spawn under the player and begin dealing damage three ticks later.
+for (let t=10; t<=19; t++) state = step()
 assert(state.mobs[0].hp<=1350)
-assert.equal(state.lasers.length,1)
-const firstCrystal = state.lasers[0]
+assert.equal(state.mobs.filter(m=>m.id===12824).length,1)
 state = step()
 assert(state.ground.some(([id,x,y])=>id===2698 && x===1825 && y===3107))
 assert(state.ground.filter(([id])=>id===2698).every(([,,,delay,z])=>delay===30 && z===0))
 assert.deepEqual(state.sounds,[[8053,30],[10046,90]])
 const beforePool = state.hp
 assert.equal(step().hp,beforePool)
+assert.equal(step().hp,beforePool)
 const poolDamage = step()
 assert(poolDamage.hp<beforePool)
 assert(!poolDamage.sounds.some(([id])=>id===8093))
 step()
-assert.notDeepEqual(step().lasers[0],firstCrystal)
 for (let t=0; t<40 && state.phase===2; t++) state = step()
 assert.equal(state.phase,4)
 const retry = start(12)
-assert.deepEqual([retry.mobs[0].hp,retry.message,retry.ground,retry.lasers],[1500,'',[],[]])
+assert.deepEqual([retry.mobs[0].hp,retry.message,retry.ground,retry.mobs.length],[1500,'',[],1])
 assert.equal(step({wave:12,setup:true}).phase,0)
+
+// A crystal steps three ticks after it appears, then every second tick. It stands still from the tick a
+// volley starts, and its charge and beam come three and seven ticks in. A thrall never moves or attacks.
+{
+  const {step,math} = require('./worker-harness.cjs')('?desktop&waves')
+  math.random = () => 0.61
+  step({spell:195})
+  step()
+  const thrall = step().mobs[0]
+  step({wave:12})
+  for (let i=0; i<4; i++) step()
+  let frame = step()
+  step({equip:2,item:22325})
+  const boss = frame.mobs.find(m=>m.id===12821)
+  step({attack:boss.index})
+  const crystal = [], ghosts = []
+  for (let t=3; t<=33; t++) {
+    frame = step(t%3===0 && frame.hp<60 ? {eat:17+(t/3)%4,item:6685} : undefined)
+    if (frame.hp) ghosts.push(...frame.mobs.filter(m=>m.id===thrall.id))
+    crystal.push(...frame.mobs.filter(m=>m.id===12824))
+  }
+  assert(ghosts.length>20)
+  assert(ghosts.every(m=>m.x===thrall.x && m.y===thrall.y && m.animation===-1))
+  const plays = id => crystal.findIndex(m=>m.animation===id)
+  const volley = plays(10801)-3
+  assert.deepEqual([plays(10798),plays(10802)],[0,volley+7])
+  assert.deepEqual(crystal.flatMap((m,i)=>i && Math.abs(m.x-crystal[i-1].x)+Math.abs(m.y-crystal[i-1].y)===1 ? [i] : []),[3,5])
+  assert.deepEqual([crystal.at(-1).x,crystal.at(-1).y],[crystal[volley].x,crystal[volley].y])
+}
+
+// His recorded entrance adds six ticks. He stands up at -6 and is gone at -2, when the player
+// moves to the start tile. Clicks do nothing from -4 until he has landed.
+{
+  const sol = {wave:12,south:false,aggressive:true,setup:false,entrance:true}
+  const moved = frame => (frame.player[112] & 0x7f) !== 0 // a step, a run or a teleport
+  const seat = frame => frame.mobs.map(m=>[m.id,m.x,m.y,m.animation])
+  const ticks = frame => frame.effects.filter(([kind])=>kind==='entrance').map(([,left])=>left)
+  let frames = [step(sol)]
+  for (let left=10; left>=0; left--) frames.push(step(left<=4 && left>0 ? {target:[-3,3]} : undefined))
+  assert.deepEqual(frames.map(ticks),[[11],[10],[9],[8],[7],[6],[5],[4],[3],[2],[1],[]])
+  assert.deepEqual(frames.map(f=>f.phase),[...Array(11).fill(1),2])
+  assert.deepEqual(frames.slice(0,9).map(seat),[11,10,9,8,7,6,5,4,3].map(left=>[[12827,1823,3123,left===6 ? 10876 : -1]]))
+  assert.deepEqual(frames.slice(9).map(seat),[[],[],[[12821,1823,3108,10877]]])
+  assert.deepEqual(frames.slice(7,11).map(moved),[false,false,true,false])
+  assert(moved(step({target:[-3,5]})))
+
+  // A skip lands him on the next tick, at any point.
+  for (const before of [1,6,10]) {
+    step({wave:12,setup:true})
+    step(sol)
+    for (let i=1; i<before; i++) step()
+    const landed = step({skipEntrance:true})
+    assert.deepEqual([landed.phase,seat(landed),ticks(landed)],[2,[[12821,1823,3108,10877]],[]])
+  }
+  // Other waves ignore the option.
+  step({wave:1,setup:true})
+  frames = [step({...sol,wave:1}),step(),step(),step(),step(),step()]
+  assert.deepEqual(frames.flatMap(ticks),[])
+  assert.equal(frames[5].phase,2)
+  step({wave:12,setup:true})
+}
 assert.equal(start(2).mobs.length,5)
 
 console.log('Trainer setup, gear, potions, combat XP, all 12 waves, reinforcements, projectiles, manticore charges, combat, defeat, retry and victory passed')

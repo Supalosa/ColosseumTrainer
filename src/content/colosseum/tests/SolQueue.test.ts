@@ -22,6 +22,7 @@ describe("Sol's queued action check", () => {
     player = new Player(region, { x: 10, y: 10 });
     boss = new SolHeredit(region, { x: 25, y: 25 }, { aggro: player });
     boss.stunned = 0;
+    boss.frozen = 0;
     boss.phaseId = 0;
     boss.attackDelay = 1;
     boss.currentStats.hitpoint = 1360;

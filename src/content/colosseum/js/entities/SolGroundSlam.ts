@@ -4,6 +4,23 @@ import { Weapon, Unit, AttackBonuses, ProjectileOptions, Random, Projectile, Ent
 
 import { COLOSSEUM_ASSETS } from "../../../../assets";
 
+// Recorded slams dealt 4-44 before modifiers, most often in the low thirties. A
+// triangular roll approximates that spread; the exact formula is unknown.
+const MIN_DAMAGE = 4;
+const COMMON_DAMAGE = 34;
+const DAMAGE_LIMIT = 45; // exclusive
+
+function rollDamage() {
+  const roll = Random.get();
+  const range = DAMAGE_LIMIT - MIN_DAMAGE;
+  const rise = COMMON_DAMAGE - MIN_DAMAGE;
+  return Math.floor(
+    roll < rise / range
+      ? MIN_DAMAGE + Math.sqrt(roll * range * rise)
+      : DAMAGE_LIMIT - Math.sqrt((1 - roll) * range * (range - rise)),
+  );
+}
+
 class SolGroundSlamWeapon extends Weapon {
   calculateHitDelay(distance: number) {
     return 1;
@@ -14,9 +31,8 @@ class SolGroundSlamWeapon extends Weapon {
   }
 
   attack(from: Unit, to: Unit, bonuses: AttackBonuses = {}, options: ProjectileOptions = {}): boolean {
-    // up to 45? not sure what min hit is
     const { extraDamage = 0 } = to.incomingAttackRollModifiers({ attacker: from, weapon: this, bonuses });
-    this.damage = 20 + Math.floor(Random.get() * 25) + extraDamage;
+    this.damage = rollDamage() + extraDamage;
     to.addProjectile(new Projectile(this, this.damage, from, to, bonuses.attackStyle, options));
     return true;
   }

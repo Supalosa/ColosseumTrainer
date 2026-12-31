@@ -3,7 +3,7 @@ import {decodeReplay,encodeReplay,ReplayError,type Attempt,type Replay} from './
 // The worker's behaviour version. Bump it whenever the worker could compute a
 // different frame from the same attempt and messages, including changes in the
 // trainer, the SDK or loadouts.ts. Replays play only on the same version.
-export const SIM_VERSION = 5
+export const SIM_VERSION = 6
 
 // An attempt begins where the worker builds a fresh player from setup: at load,
 // at a restart to setup and at a retry. The worker then resets its carried state

@@ -60,16 +60,12 @@ const pickLocation = (edge: Edge): Location => {
   return { x, y };
 };
 
-// Start each tile three client cycles (60 ms) after the prior tile, matching
-// the firing graphic's visible travel window across one tile.
-const VERTICAL_LASER_TILE_DELAY = 3;
-// The orb's game-tick firing window starts the cache charge graphic first;
-// begin the attack graphic roughly three game ticks later (90 client cycles),
-// matching the old custom beam's first visible firing frame.
-const VERTICAL_LASER_CHARGE_TO_FIRE_DELAY = 90;
+// Each tile starts three client cycles (60 ms) after the one before it.
+const LASER_TILE_DELAY = 3;
+// Tiles between the orb and the far wall.
 const LASER_LENGTH = {
-  vertical: ColosseumConstants.ARENA_SOUTH - ColosseumConstants.ARENA_NORTH - 1,
-  horizontal: ColosseumConstants.ARENA_EAST - ColosseumConstants.ARENA_WEST - 1,
+  vertical: ColosseumConstants.ARENA_SOUTH - ColosseumConstants.ARENA_NORTH - 2,
+  horizontal: ColosseumConstants.ARENA_EAST - ColosseumConstants.ARENA_WEST - 2,
 };
 
 export const LASER_SPOT_ANIMS: { [edge in Edge]: { charge: number; fire: number } } = {
@@ -92,12 +88,26 @@ export const LASER_SPOT_ANIMS: { [edge in Edge]: { charge: number; fire: number 
   },
 };
 
+/** The crystal's cache sequences. */
+export enum LaserOrbAnimations {
+  Appear = 10798,
+  Disappear = 10800,
+  Charge = 10801,
+  Fire = 10802,
+}
+
 export class LaserOrb extends Entity {
+  static readonly NPC_ID = COLOSSEUM_ASSETS.npcs.solCrystal.id;
+
+  /** The sequence that starts this tick, for a client that draws the NPC. The client clears it. */
+  animation: LaserOrbAnimations | null = LaserOrbAnimations.Appear;
   age = 0;
-  moveTick = 4;
+  moveTick = 2; // first step three ticks after it appears
   direction = { x: 0, y: 0 };
   lastLocation: Location;
   firingFreeze = 0;
+  private hitFreeze = 3;
+  private vanished = false;
   private boundaries: [Location, Location];
 
   static onEdge(region: Region, edge: Edge) {
@@ -147,36 +157,61 @@ export class LaserOrb extends Entity {
     return _.clamp(2 - this.firingFreeze + tickPercent, 0, 1);
   }
 
-  public fire() {
+  /** Beams land seven ticks after firing, or six when the boss is enraged. */
+  public fire(enraged = false) {
+    if (this.moveTick === 1) {
+      // The recorded crystals never step on the tick a volley starts. Take back the step made earlier this tick.
+      if (this.location.x !== this.lastLocation.x || this.location.y !== this.lastLocation.y) {
+        this.direction = {
+          x: this.location.x - this.lastLocation.x,
+          y: this.location.y - this.lastLocation.y,
+        };
+      }
+      this.location = { ...this.lastLocation };
+    }
     this.firingFreeze = 9;
+    this.hitFreeze = enraged ? 4 : 3;
     const { charge, fire } = LASER_SPOT_ANIMS[this.edge];
     DelayedAction.registerDelayedAction(new DelayedAction(() => {
-      this.spawnLaserLine(charge, 0);
+      this.playVolley(LaserOrbAnimations.Charge, charge);
     }, 3));
     DelayedAction.registerDelayedAction(new DelayedAction(() => {
-        this.spawnLaserLine(fire, VERTICAL_LASER_CHARGE_TO_FIRE_DELAY);
-    }, 4));
+      this.playVolley(LaserOrbAnimations.Fire, fire, COLOSSEUM_ASSETS.spotAnims.laserImpact.id);
+    }, enraged ? 6 : 7));
   }
 
-  private spawnLaserLine(spotAnimId: number, delayOffset: number) {
+  /** The crystal vanishes with the boss and is gone on the next tick. */
+  vanish() {
+    this.vanished = true;
+    this.animation = LaserOrbAnimations.Disappear;
+    DelayedAction.registerDelayedAction(new DelayedAction(() => this.region.removeEntity(this), 1));
+  }
+
+  /** A beam due on the boss's death tick still shows, but the crystal vanishes. Later ones never start. */
+  private playVolley(animation: LaserOrbAnimations, spotAnimId: number, impactId?: number) {
+    if (!this.vanished) this.animation = animation;
+    else if (this.animation !== LaserOrbAnimations.Disappear) return;
+    this.spawnLaserLine(spotAnimId, impactId);
+  }
+
+  /** The line starts one tile in from the orb. The impact plays on the wall behind its last tile. */
+  private spawnLaserLine(spotAnimId: number, impactId?: number) {
     const direction = ORB_SHOOT_DIRECTIONS[this.edge];
     const length = this.edge === Edge.NORTH || this.edge === Edge.SOUTH
       ? LASER_LENGTH.vertical
       : LASER_LENGTH.horizontal;
-    for (let index = 0; index < length; index++) {
+    const spawn = (id: number, index: number, delay: number) =>
       this.region.addEntity(new GraphicsObject(
         this.region,
         {
           x: this.location.x + direction.x * index,
           y: this.location.y + direction.y * index,
         },
-        spotAnimId,
-        {
-          delay: delayOffset + index * VERTICAL_LASER_TILE_DELAY,
-          height: 0.5,
-        },
+        id,
+        { delay, height: 1 },
       ));
-    }
+    for (let index = 1; index <= length; index++) spawn(spotAnimId, index, index * LASER_TILE_DELAY);
+    if (impactId !== undefined) spawn(impactId, length + 1, length * LASER_TILE_DELAY);
   }
 
   get isFiring() {
@@ -221,7 +256,7 @@ export class LaserOrb extends Entity {
       }
       this.moveTick = 2;
     }
-    if (this.firingFreeze === 3) {
+    if (this.firingFreeze === this.hitFreeze) {
       if (this.isInLineWithPlayer()) {
         const damage = 60 + Math.floor(Random.get() * 20);
         player.addProjectile(new Projectile(null, damage, player, player, "typeless", { setDelay: 0 }));

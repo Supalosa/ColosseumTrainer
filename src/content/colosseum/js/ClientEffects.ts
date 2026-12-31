@@ -17,8 +17,11 @@ export interface ClientEffects {
   areaSound(id: number, tile: Location, radius: number, delay: number): void;
   /** Place a location, or remove the one on this tile with id 0. */
   location(id: number, tile: Location, rotation: number): void;
+  /** Sol Heredit's entrance is playing and he lands in this many ticks. Sent each tick until then. */
+  entrance(ticks: number): void;
 }
 
 export const noClientEffects: ClientEffects = {
   varbit() {}, varp() {}, message() {}, hitsplat() {}, playerGraphic() {}, tileGraphic() {}, areaSound() {}, location() {},
+  entrance() {},
 };

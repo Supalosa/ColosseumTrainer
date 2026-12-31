@@ -305,9 +305,10 @@ function handle(data:any) {
     if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
     // The NPCs a Start wants on the south spawns, by type.
     if (!data.setup) waves.southSpawns = Array.isArray(data.southSpawns) ? data.southSpawns : []
-    if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed)) reset = true
+    if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed,data.entrance === true)) reset = true
     return
   }
+  if (data.skipEntrance === true) return waves?.skipEntrance()
   // A cleared arena stays live for switches, prayers and movement.
   if (waves && (waves.phase === 'dead' || player.isDying())) return
   if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
@@ -346,12 +347,13 @@ function tick() {
     if (desktop) {
       const spells = arceuus(player)
       if (player.isDying() || waves?.phase==='dead') spells.thrall = undefined
-      else spells.thrall?.tick()
+      // Thralls stand still and never attack from the start of Sol Heredit's wave.
+      else if (waves?.getSelectedWave() !== 12 || waves.phase === 'waiting') spells.thrall?.tick()
     }
     if (waves?.phase === 'active' && !player.isDying()) runner?.advance()
     else if (waves?.phase !== 'countdown') runner?.stop()
   }
-  if (waves?.getSelectedWave() === 12 && waves.phase === 'active' && waves.getWaveTick() === 0)
+  if (waves?.getSelectedWave() === 12 && (waves.phase === 'active' && waves.getWaveTick() === 0 || waves.entranceTicks === 2))
     reset = true // entering the inner arena is a teleport
   // A new player starts without the last one's poison, venom or immunity.
   if (player.poison.value !== sentPoison) clientEffects.varp(102,sentPoison = player.poison.value)

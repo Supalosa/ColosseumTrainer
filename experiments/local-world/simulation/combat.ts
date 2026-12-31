@@ -3,8 +3,10 @@ import {ScytheOfVitur} from '../../../../osrs-sdk/src/content/weapons/ScytheOfVi
 import {PoweredStaff} from '../../../../osrs-sdk/src/sdk/weapons/PoweredStaff'
 import {AttackStyle} from '../../../../osrs-sdk/src/sdk/AttackStylesController'
 import {FremennikWarbander} from '../../../src/content/colosseum/js/mobs/FremennikWarband'
+import {WavesRegion} from '../../../src/content/colosseum/js/WavesRegion'
 import {HealingTotem} from '../../../src/content/colosseum/js/mobs/HealingTotem'
 import {SolHeredit,SolAnimations} from '../../../src/content/colosseum/js/mobs/SolHeredit'
+import {LaserOrb} from '../../../src/content/colosseum/js/entities/LaserOrb'
 import {SolarFlareOrb} from '../../../src/content/colosseum/js/entities/SolarFlareOrb'
 import {SolGroundSlam} from '../../../src/content/colosseum/js/entities/SolGroundSlam'
 import {GraphicsObject} from './sol'
@@ -21,6 +23,7 @@ import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 // A client index identifies one particular spawn, even if the trainer adds
 // reinforcements at the front of the list or removes an NPC mid-wave.
 const firstFlareIndex = 32000
+const seatedIndex = firstFlareIndex-1, firstCrystalIndex = seatedIndex-4
 const byIndex = new Map<number,Mob>()
 const indices = new WeakMap<Unit,number>()
 let nextIndex = 1
@@ -204,12 +207,9 @@ function solFrame(player:Player, boss:SolHeredit|undefined) {
     word(bytes.length)
     data.push(...bytes)
   }
-  text((boss?.overheadText ?? '').replace(/<[^>]*>/g,''))
+  text(boss?.overheadText ?? '')
   text(boss?.combatMessage ?? '')
   const tile = ({x,y}:{x:number,y:number}) => { word(1798+x); word(3132-y) }
-  const lasers = boss?.laserOrbs ?? []
-  word(lasers.length)
-  for (const orb of lasers) tile(orb.location)
   const entities = player.region.entities
   for (let i=entities.length-1; i>=0; i--) {
     const e = entities[i]
@@ -274,7 +274,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     let index = indices.get(mob)
     if (!index) {
       index = nextIndex++
-      if (nextIndex === firstFlareIndex) nextIndex = 1
+      if (nextIndex === firstCrystalIndex) nextIndex = 1
       indices.set(mob,index)
       watchAnimations(mob)
     }
@@ -282,8 +282,10 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   }
   const sol = wave===12 ? solFrame(player,mobs.find(m=>m instanceof SolHeredit) as SolHeredit|undefined) : []
   const flares = phase==='active' ? player.region.entities.filter(e=>e instanceof SolarFlareOrb) : []
+  const crystals = player.region.entities.filter(e=>e instanceof LaserOrb)
   const spells = arceuus(player)
-  const count = mobs.length+flares.length+Number(!!spells.thrall)
+  const seated = player.region instanceof WavesRegion && player.region.entranceTicks>2 ? player.region.entranceTicks : 0
+  const count = mobs.length+flares.length+crystals.length+Number(!!seated)+Number(!!spells.thrall)
   const projectiles = shots(player)
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
@@ -347,6 +349,21 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   for (const [slot,flare] of flares.entries()) {
     const {x,y} = flare.location
     for (const value of [firstFlareIndex+slot,12826,1798+x,3132-y,-1,0,0,-1,-1,-1,-1,0,0,-1,-1,-1]) {
+      data.setUint16(offset,value)
+      offset += 2
+    }
+  }
+  for (const [slot,crystal] of crystals.entries()) {
+    const {location:{x,y},animation} = crystal
+    crystal.animation = null
+    for (const value of [firstCrystalIndex+slot,LaserOrb.NPC_ID,1798+x,3132-y,animation ?? -1,0,0,-1,-1,-1,-1,0,0,-1,-1,-1]) {
+      data.setUint16(offset,value)
+      offset += 2
+    }
+  }
+  if (seated) {
+    // Sol Heredit in his seat. He stands up six ticks before he lands and leaves four ticks later.
+    for (const value of [seatedIndex,12827,1823,3123,seated===6 ? 10876 : -1,0,0,-1,-1,-1,-1,0,0,-1,-1,-1]) {
       data.setUint16(offset,value)
       offset += 2
     }

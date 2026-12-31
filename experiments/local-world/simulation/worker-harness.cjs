@@ -22,7 +22,7 @@ function decodeEffects(block) {
     const kind = block[cursor++]
     if (kind === 1) { const length = word(); effects.push(['message',block.toString('utf8',cursor,cursor += length)]) }
     else {
-      const [name,words] = {0:['varbit',2],2:['playerGraphic',4],3:['tileGraphic',5],4:['areaSound',5],5:['location',4],6:['varp',3]}[kind]
+      const [name,words] = {0:['varbit',2],2:['playerGraphic',4],3:['tileGraphic',5],4:['areaSound',5],5:['location',4],6:['varp',3],7:['entrance',1]}[kind]
       effects.push([name,...Array.from({length:words},word)])
     }
   }
@@ -44,14 +44,13 @@ function decode(frame) {
   }
   const [wave,phase,count] = frame.subarray(-3)
   const footer = wave===12 ? frame.length-5-frame.readUInt16BE(frame.length-5) : frame.length-3
-  let message='', feedback='', lasers=[], ground=[]
+  let message='', feedback='', ground=[]
   if (wave===12) {
     let cursor = footer
     const word = () => { cursor+=2; return frame.readUInt16BE(cursor-2) }
     const text = () => { const length=word(); cursor+=length; return frame.toString('utf8',cursor-length,cursor) }
     message = text()
     feedback = text()
-    lasers = Array.from({length:word()},()=>[word(),word()])
     while (cursor<frame.length-5) ground.push([word(),word(),word(),word(),word()])
     assert.equal(cursor,frame.length-5)
   }
@@ -91,7 +90,7 @@ function decode(frame) {
   const spells = {duration,cooldown,charges,deathCooldown,result}
   const end = trailer-10-4*soundCount
   const sounds = Array.from({length:soundCount},(_,i)=>[frame.readUInt16BE(end+i*4),frame.readUInt16BE(end+i*4+2)])
-  return {effects:[],wave,phase,spells,xp,message,feedback,lasers,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end),bytes:frame}
+  return {effects:[],wave,phase,spells,xp,message,feedback,ground,mobs,items,shots,combat,ranged,surge,special,flags,spot,sounds,hp:(-frame[6])&255,levels:[...frame.subarray(shotStart-7,shotStart-2)],ticks:frame.readUInt16BE(shotStart-2),player:frame.subarray(0,end),bytes:frame}
 }
 
 module.exports = function desktopWorker(search="?desktop") {

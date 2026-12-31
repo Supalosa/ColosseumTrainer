@@ -19,6 +19,7 @@ export const clientEffects:ClientEffects = {
   areaSound(id,at,radius,delay) { data.push(4); words(id,...tile(at),radius,delay) },
   location(id,at,rotation) { data.push(5); words(id,...tile(at),rotation) },
   varp(id,value) { data.push(6); words(id,value>>>16,value) },
+  entrance(ticks) { data.push(7); words(ticks) },
   // The player update carries these with the damage.
   hitsplat(type,value) { splats.push([type,value]) }
 }

@@ -150,6 +150,8 @@ const SOUTH_SPAWN_1 = { x: 26, y: 33 } as const;
 const SOUTH_SPAWN_2 = { x: 23, y: 29 } as const;
 // All 16 observed arrivals were 66 ticks after the initial NPC_INFO spawn.
 const REINFORCEMENT_DELAY_TICKS = 66;
+/** From the acknowledged start to Sol Heredit's landing when his entrance plays. */
+const ENTRANCE_TICKS = 11;
 const FREMENNIK_ARCHER_SPAWN_TOP_LEFT = { x: 22, y: 21 } as const;
 const FREMENNIK_ARCHER_SPAWN_SIZE = 7;
 const REINFORCEMENT_COLUMNS = [25, 26, 27] as const;
@@ -202,6 +204,7 @@ export class WavesRegion extends ColosseumRegion {
   private wavePhase: "waiting" | "countdown" | "active" = "waiting";
   private waveStartRequested = false;
   private waveSpawnTicks = 0;
+  private entrance = false;
   private spawnEligibilityPlayerLocation: { x: number; y: number } | null = null;
   private waveStateListeners = new Set<() => void>();
   private waveTick = 0;
@@ -292,6 +295,7 @@ export class WavesRegion extends ColosseumRegion {
     this.wavePhase = "waiting";
     this.waveStartRequested = false;
     this.waveSpawnTicks = 0;
+    this.entrance = false;
     this.spawnEligibilityPlayerLocation = null;
     this.reinforcementMobPool = null;
     this.fremennikWarbandPool = null;
@@ -310,8 +314,23 @@ export class WavesRegion extends ColosseumRegion {
     return reset;
   }
 
-  requestWaveStart() {
-    if (this.wavePhase === "waiting") this.waveStartRequested = true;
+  /** Sol Heredit's wave can open with his entrance, in which he leaves his seat before he lands. */
+  requestWaveStart(entrance = false) {
+    if (this.wavePhase !== "waiting") return;
+    this.waveStartRequested = true;
+    this.entrance = entrance && !this.preconstructedWave && "sol" in WAVE_COMPOSITIONS[this.selectedWave];
+  }
+
+  /** Ticks until Sol Heredit lands while his entrance plays, else 0. */
+  get entranceTicks() {
+    return this.entrance && this.wavePhase === "countdown" ? this.waveSpawnTicks : 0;
+  }
+
+  /** Land Sol Heredit on the next tick instead. */
+  skipEntrance() {
+    if (!this.entranceTicks) return;
+    this.waveSpawnTicks = 1;
+    this.entrance = false;
   }
 
   readonly isPreconstructedWave = () => this.preconstructedWave !== null;
@@ -389,7 +408,8 @@ export class WavesRegion extends ColosseumRegion {
         // five complete ticks before placing the NPCs into the Region.
         this.wavePhase = "countdown";
         this.waveStartRequested = false;
-        this.waveSpawnTicks = 5;
+        this.waveSpawnTicks = this.entrance ? ENTRANCE_TICKS : 5;
+        if (this.entrance) this.clientEffects.entrance(ENTRANCE_TICKS);
         SoundCache.play(new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.waveStartAcknowledged.id), 0.1));
         this.notifyWaveStateChanged();
       };
@@ -429,7 +449,10 @@ export class WavesRegion extends ColosseumRegion {
     if (this.waveSpawnTicks === 1) {
       this.spawnEligibilityPlayerLocation = { ...this.players[0].location };
     }
-    if (this.waveSpawnTicks > 0) return;
+    if (this.waveSpawnTicks > 0) {
+      if (this.entrance) this.advanceEntrance();
+      return;
+    }
 
     const player = this.players[0];
     const aggressive = colosseumSettings.getSnapshot().npcsAggressive;
@@ -441,8 +464,8 @@ export class WavesRegion extends ColosseumRegion {
 
     const composition = WAVE_COMPOSITIONS[this.selectedWave];
     if ("sol" in composition) {
-      player.setLocation({ x: 27, y: 29 });
-      player.moveTo(27, 29);
+      this.enterSolArena(player);
+      player.frozen = 0;
       spawnSol(this, player);
       this.reinforcementsSpawned = true;
       this.wavePhase = "active";
@@ -492,6 +515,22 @@ export class WavesRegion extends ColosseumRegion {
     this.spawnEligibilityPlayerLocation = null;
     this.wavePhase = "active";
     this.reinforcementTicks = REINFORCEMENT_DELAY_TICKS;
+  }
+
+  private enterSolArena(player: Player) {
+    player.setLocation({ x: 27, y: 29 });
+    player.moveTo(27, 29);
+  }
+
+  // The recorded entrance refuses movement for its last four ticks and moves the player two ticks before Sol lands.
+  private advanceEntrance() {
+    const player = this.players[0];
+    if (this.waveSpawnTicks === 5) {
+      player.moveTo(player.location.x, player.location.y);
+      player.freeze(this.waveSpawnTicks + 1);
+    }
+    if (this.waveSpawnTicks === 2) this.enterSolArena(player);
+    this.clientEffects.entrance(this.waveSpawnTicks);
   }
 
   /** Remove the NPCs chosen for the south spawns from the wave's and return them. */

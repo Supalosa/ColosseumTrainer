@@ -48,11 +48,11 @@ class DesktopWavesRegion extends WavesRegion {
   }
 
   /** Start the selected wave, or a preconstructed one. Returns true when it moved the player. */
-  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null) {
+  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null,entrance=false) {
     this.setSelectedWave(wave)
     colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
     this.usePreconstructedWave(preconstructed)
-    this.requestWaveStart()
+    this.requestWaveStart(entrance)
     const tile = preconstructed?.player
     const player = this.players[0]
     if (!tile || !player || (player.location.x === tile.x && player.location.y === tile.y)) return false

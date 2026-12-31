@@ -27,6 +27,7 @@ describe("sol heredit attacks", () => {
     player = new Player(region, { x: 15, y: 15 });
     boss = new SolHeredit(region, { x: 13, y: 20 }, { aggro: player });
     boss.stunned = 0;
+    boss.frozen = 0;
     boss.attackDelay = -1;
     region.addPlayer(player);
     Viewport.viewport.setPlayer(player);
@@ -104,24 +105,116 @@ describe("sol heredit attacks", () => {
     }
   });
 
-  test("requires two auto attacks after a phase transition before a special", () => {
+  test("a phase transition does not reset the two autos required between specials", () => {
     // The special is the final weighted-pool entry, so select it as soon as the cooldown permits.
     const random = jest.spyOn(Random, "get").mockReturnValue(0.85);
+    jest.spyOn(boss as any, "tryPlacePool").mockImplementation(() => {});
     boss.setAggro(player);
     region.addMob(boss);
     boss.phaseId = 3;
+    boss.specialAttackCooldown = 1; // one auto since the last special
     boss.forceAttack = Attacks.PHASE_TRANSITION;
 
     world.tickWorld();
-    expect(boss.specialAttackCooldown).toEqual(2);
-    boss.forceAttack = null;
-    expect((boss as any).selectAttack()).toEqual(Attacks.SPEAR);
-    boss.specialAttackCooldown--;
-    expect((boss as any).selectAttack()).toEqual(Attacks.SPEAR);
-    boss.specialAttackCooldown--;
+    expect(boss.specialAttackCooldown).toEqual(1);
+    expect(boss.forceAttack).toEqual(Attacks.SPEAR);
+    world.tickWorld(7);
+    expect(boss.specialAttackCooldown).toEqual(0);
     expect((boss as any).selectAttack()).toEqual(Attacks.TRIPLE_LONG);
 
     random.mockRestore();
+  });
+
+  describe("slam tiles", () => {
+    // Offsets from the boss's south-west tile, with y pointing north.
+    const slam = (attack: string, bossTile: { x: number; y: number }, playerOffset: [number, number]) => {
+      boss.setLocation(bossTile);
+      player.setLocation({ x: bossTile.x + playerOffset[0], y: bossTile.y - playerOffset[1] });
+      boss.setAggro(player);
+      region.entities = [];
+      (boss as any)[attack]();
+      return new Set(region.entities.map(({ location }) => `${location.x - bossTile.x},${bossTile.y - location.y}`));
+    };
+    const square = (from: number, to: number) => {
+      const tiles: string[] = [];
+      for (let x = from; x <= to; x++) for (let y = from; y <= to; y++) tiles.push(`${x},${y}`);
+      return tiles;
+    };
+
+    test("the second spear covers the boss, the attacked row and three lanes", () => {
+      const lanes: string[] = [];
+      for (const y of [0, 2, 4]) for (let x = 6; x <= 12; x++) lanes.push(`${x},${y}`);
+      const row = [0, 1, 2, 3, 4].map((y) => `5,${y}`);
+      expect(slam("doSecondSpear", { x: 20, y: 28 }, [5, 2])).toEqual(new Set([...square(0, 4), ...row, ...lanes]));
+    });
+
+    test("a diagonal second spear covers the boss and three short lines", () => {
+      const lines = ["-1,-1", "-2,-2", "-3,-3", "-1,2", "-2,1", "-3,0", "2,-1", "1,-2", "0,-3"];
+      expect(slam("doSecondSpear", { x: 25, y: 28 }, [-1, -1])).toEqual(new Set([...square(0, 4), ...lines]));
+    });
+
+    test("the shield reaches ten tiles and skips the corner pillars", () => {
+      // The centre is at 23,28, so the arena's east side is exactly ten tiles away.
+      const tiles = slam("doFirstShield", { x: 21, y: 30 }, [2, 5]);
+      expect(tiles.has("12,2")).toBe(true);
+      expect(tiles.has("12,11")).toBe(false);
+      // One tile further west, that side is out of reach.
+      expect(slam("doFirstShield", { x: 20, y: 30 }, [2, 5]).has("13,2")).toBe(false);
+    });
+  });
+
+  test("the first crystal fires with the first attack after it appears", () => {
+    boss.setAggro(player);
+    region.addMob(boss);
+    jest.spyOn(boss as any, "tryPlacePool").mockImplementation(() => {});
+    boss.phaseId = 0;
+    boss.currentStats.hitpoint = 1350;
+    boss.laserOrbCooldown = 20;
+    const fire = jest.spyOn(boss as any, "fireOrbs").mockImplementation(() => {});
+    world.tickWorld(7);
+    expect(boss.laserOrbs).toHaveLength(1);
+    expect(fire).not.toHaveBeenCalled();
+    world.tickWorld();
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("sand pools stop hurting when the boss dies", () => {
+    boss.setAggro(player);
+    region.addMob(boss);
+    (boss as any).tryPlacePool(player.location.x, player.location.y);
+    const hit = jest.spyOn(player, "addProjectile");
+    boss.dead();
+    world.tickWorld(5);
+    expect(hit).not.toHaveBeenCalled();
+  });
+
+  test("the final phase fires its lasers with the first attack and again after eleven ticks", () => {
+    boss.setAggro(player);
+    region.addMob(boss);
+    jest.spyOn(boss as any, "tryPlacePool").mockImplementation(() => {});
+    const pools = jest.spyOn(boss as any, "tryPlacePools").mockImplementation(() => {});
+    boss.phaseId = 4;
+    boss.currentStats.hitpoint = 150;
+    const fire = jest.fn();
+    boss.laserOrbs = [{ fire } as any];
+    boss.laserOrbCooldown = 20;
+    const selectAttack = (boss as any).selectAttack.bind(boss);
+    jest.spyOn(boss as any, "selectAttack").mockImplementation(() =>
+      boss.forceAttack === Attacks.PHASE_TRANSITION ? selectAttack() : Attacks.SHIELD);
+    const fired: number[] = [], extraPools: number[] = [];
+    for (let tick = 0; tick <= 22; tick++) {
+      fire.mockClear();
+      pools.mockClear();
+      world.tickWorld();
+      player.currentStats.hitpoint = 99;
+      if (fire.mock.calls.length) fired.push(tick);
+      if (pools.mock.calls.some(([, , amount]) => amount === 1)) extraPools.push(tick);
+    }
+    // Attacks land on 7, 12, 17 and 22. Ten ticks after the first volley is too soon.
+    expect(fired).toEqual([7, 22]);
+    expect(fire).toHaveBeenCalledWith(true);
+    expect([6, 7, 8]).toContain(extraPools[0]);
+    expect(extraPools[1] - extraPools[0]).toEqual(3);
   });
 
   describe("triple attack tests", () => {
@@ -294,7 +387,9 @@ describe("sol heredit attacks", () => {
       world.tickWorld(3);
       Object.values(EquipmentTypes).forEach((slot) => EquipmentControls.instance.equipmentInteractions[0](slot));
       expect(grapple.grappleParryMessage).toBe("You perfectly parry Sol Heredit's grapple!");
+      const hit = jest.spyOn(player, "addProjectile");
       world.tickWorld();
+      expect(hit).not.toHaveBeenCalled();
 
       expect(boss.forceMaxDamageRollsOnNextIncomingAttack).toBe(true);
     });

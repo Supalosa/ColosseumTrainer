@@ -51,10 +51,10 @@ assert.deepEqual(nextHit(start(MISS,{wave:11,aggressive:false,invocations:{solar
   assert.deepEqual(frames.map(praying),[true,true,false])
 }
 
-// Sol's slams go through Protect from Melee, but only drain without it. The last takes 18 of 27: overkill drains.
+// Sol's slams go through Protect from Melee, but only drain without it. The last takes 7 of 23: overkill drains.
 {
   const sol = start(0.3,{wave:12,invocations:{blasphemy:3}})
-  assert.deepEqual([1,2,3,4].map(()=>nextHit(sol)),[[27,15],[27,15],[27,15],[18,15]])
+  assert.deepEqual([1,2,3,4,5].map(()=>nextHit(sol)),[[23,12],[23,12],[23,12],[23,12],[7,12]])
   const prayed = start(0.3,{wave:12,invocations:{blasphemy:3}})
   prayed.arena.send({prayer:MELEE})
   for (let i=0; i<4; i++) assert(nextHit(prayed)[1]<=1) // the prayer's own drain

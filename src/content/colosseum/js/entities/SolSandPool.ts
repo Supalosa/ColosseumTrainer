@@ -73,13 +73,13 @@ export class SolSandPool extends Entity {
 
   tick() {
     ++this.age;
-    // sand pools can damage after 3 ticks
     const player = this.region.players[0];
     if (!player || player.dying >= 0) {
       return;
     }
-    if (this.age >= 2 && player.location.x === this.location.x && player.location.y === this.location.y) {
-      const damage = 5 + Math.floor(Random.get() * 5);
+    // Pools first hurt three ticks after their warning graphic.
+    if (this.age >= 3 && player.location.x === this.location.x && player.location.y === this.location.y) {
+      const damage = 6 + Math.floor(Random.get() * 3);
       player.addProjectile(new Projectile(null, damage, player, player, "typeless", { setDelay: 0 }));
     }
   }

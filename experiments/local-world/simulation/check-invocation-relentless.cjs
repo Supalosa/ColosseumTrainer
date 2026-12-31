@@ -74,7 +74,7 @@ for (const tier of [0,1,2,3]) {
   assert.deepEqual(hits,[...Array(7).fill([14,6]),[1,6]])
 }
 
-// Sol's slam has its own damage roll, 20 + floor(0.3 x 25), and always lands on a player who stands still.
-assert.deepEqual([0,1,2,3].map(tier=>firstLoss(start(0.3,{wave:12,invocations:invocations(tier)}))),[27,28,30,33])
+// Sol's slam has its own skewed damage roll, 23 at 0.3, and always lands on a player who stands still.
+assert.deepEqual([0,1,2,3].map(tier=>firstLoss(start(0.3,{wave:12,invocations:invocations(tier)}))),[23,24,26,29])
 
 console.log('Relentless extra damage, ignored defence, misses, protection and overkill passed')

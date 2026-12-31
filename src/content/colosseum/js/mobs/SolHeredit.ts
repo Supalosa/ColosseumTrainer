@@ -49,6 +49,8 @@ const PLAYER_DEATH_TAUNTS = [
   "I was just getting into my rhythm...",
 ];
 
+const DEATH_LINES = ["A worthy... opponent...", "Your light shines... brightly..."];
+
 export enum SolAnimations {
   Idle = 0, // 10874
   Walk = 1, // 10878
@@ -95,8 +97,10 @@ const TRIPLE_PARRY_3 = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solTriplePar
 
 const POOL_SPAWN = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solPoolSpawn.id), 0.1);
 const POOL_SHRIEK = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solPoolShriek.id), 0.1);
-const LASER_CHARGE = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solLaserCharge.id), 0.1);
-const LASER_FIRE = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solLaserFire.id), 0.1);
+// Both laser sounds are queued with the attack that fires them.
+const LASER_CHARGE = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solLaserCharge.id), 0.1, 1500);
+const LASER_FIRE = new Sound(cacheSound(COLOSSEUM_ASSETS.sounds.solLaserFire.id), 0.1, 4200);
+const ENRAGED_LASER_FIRE = new Sound(LASER_FIRE.src, 0.1, 3600);
 
 const SOL_SOUNDS = [
   POOL_SPAWN,
@@ -106,6 +110,11 @@ const SOL_SOUNDS = [
 ];
 
 const SPECIAL_ATTACK_COOLDOWN = 2;
+const FIRST_LINE_TICK = 3; // after landing
+
+// Steps past the first tile of each spear line.
+const STRAIGHT_SPEAR_STEPS = 7;
+const DIAGONAL_SPEAR_STEPS = 2;
 
 export enum Attacks {
   SPEAR = "spear",
@@ -126,11 +135,11 @@ export const PHASE_TRANSITION_POINTS: [number, string][] = [
 ];
 
 const GRAPPLE_SLOTS: { [slot in EquipmentTypes]?: string } = {
-  [EquipmentTypes.CHEST]: "<col=ff0000>I'LL CRUSH YOUR </color><col=ffffff>BODY</color><col=ff0000>!</color>",
-  [EquipmentTypes.BACK]: "<col=ff0000>I'LL BREAK YOUR </color><col=ffffff>BACK</color><col=ff0000>!</color>",
-  [EquipmentTypes.GLOVES]: "<col=ff0000>I'LL TWIST YOUR </color><col=ffffff>HANDS</color><col=ff0000> OFF!</color>",
-  [EquipmentTypes.LEGS]: "<col=ff0000>I'LL BREAK YOUR </color><col=ffffff>LEGS</color><col=ff0000>!</color>",
-  [EquipmentTypes.FEET]: "<col=ff0000>I'LL CUT YOUR </color><col=ffffff>FEET</color><col=ff0000> OFF!</color>",
+  [EquipmentTypes.CHEST]: "<col=ff0000>I'LL CRUSH YOUR <col=ffffff>BODY<col=ff0000>!",
+  [EquipmentTypes.BACK]: "<col=ff0000>I'LL BREAK YOUR <col=ffffff>BACK<col=ff0000>!",
+  [EquipmentTypes.GLOVES]: "<col=ff0000>I'LL TWIST YOUR <col=ffffff>HANDS<col=ff0000> OFF!",
+  [EquipmentTypes.LEGS]: "<col=ff0000>I'LL BREAK YOUR <col=ffffff>LEGS<col=ff0000>!",
+  [EquipmentTypes.FEET]: "<col=ff0000>I'LL CUT YOUR <col=ffffff>FEET<col=ff0000> OFF!",
 };
 
 const GRAPPLE_BODY_PARTS: { [slot in EquipmentTypes]?: string } = {
@@ -148,9 +157,11 @@ class ParryUnblockableWeapon extends MeleeWeapon {
   }
 }
 
-const MIN_LASER_ORB_COOLDOWN = 25;
+// Lasers fire with the first attack once the cooldown drops below zero, so these
+// allow another volley 28-36 ticks after the last.
+const MIN_LASER_ORB_COOLDOWN = 27;
 const MAX_LASER_ORB_COOLDOWN = 35;
-const ENRAGE_LASER_ORB_COOLDOWN = 12;
+const ENRAGE_LASER_ORB_COOLDOWN = 10;
 // Temporary visual test mode: put all four crystal orbs on the perimeter and
 // fire them on a predictable cadence instead of waiting for phase transitions.
 const LASER_TEST_MODE = false;
@@ -184,9 +195,10 @@ export class SolHeredit extends Mob {
 
   phaseId = -1;
   poolCache: { [xy: string]: boolean } = {};
+  private sandPools: SolSandPool[] = [];
   private groundSlamTick = -1;
   private groundSlamTiles = new Set<string>();
-  finalPhasePoolTimer = 7; // once the phase transition is up
+  finalPhasePoolTimer = 0; // set when the final phase starts
 
   stationaryTimer = 0;
 
@@ -225,6 +237,11 @@ export class SolHeredit extends Mob {
 
   dead() {
     super.dead();
+    this.sandPools.forEach((pool) => this.region.removeEntity(pool));
+    this.laserOrbs.forEach((orb) => orb.vanish());
+    DelayedAction.registerDelayedAction(new DelayedAction(() => {
+      this.setOverheadText(DEATH_LINES[Math.floor(Random.get() * DEATH_LINES.length)]);
+    }, 1));
     Viewport.viewport.components.push(new Button("Reset", 120, 60, () => Trainer.reset()));
   }
 
@@ -235,9 +252,11 @@ export class SolHeredit extends Mob {
 
   setStats() {
     this.laserOrbs = [];
-    // Four-turn startup stun.
+    // Attacks five ticks after landing if the player is adjacent. Otherwise he
+    // first steps a tick later.
     this.stunned = 5;
-    this.attackDelay = 6;
+    this.attackDelay = 5;
+    this.freeze(6);
     this.weapons = {
       stab: new MeleeWeapon(),
     };
@@ -363,6 +382,8 @@ export class SolHeredit extends Mob {
     }
     this.tickNumber++;
     this.laserOrbCooldown--;
+    // The first line comes before the first attack.
+    if (this.tickNumber === FIRST_LINE_TICK) this.setOverheadText(PHASE_TRANSITION_POINTS[0][1]);
     if (LASER_TEST_MODE && this.tickNumber % LASER_TEST_FIRE_INTERVAL === 0) {
       this.fireOrbs();
     }
@@ -379,15 +400,19 @@ export class SolHeredit extends Mob {
       const [threshold, message] = PHASE_TRANSITION_POINTS[this.phaseId + 1];
       if (this.currentStats.hitpoint <= threshold) {
         if (this.phaseId >= 0) {
-          // none on the first phase transition
+          // The first phase has no transition, and its line has already been said.
           this.forceAttack = Attacks.PHASE_TRANSITION;
+          this.setOverheadText(message);
         }
         this.phaseId++;
-        this.setOverheadText(message);
+        if (this.phaseId === 5) {
+          // The count includes this tick, so the first extra pool lands 6-8 ticks from now.
+          this.finalPhasePoolTimer = 7 + Math.floor(Random.get() * 3);
+        }
       }
     }
-    if (this.phaseId === 5 && this.aggro) {
-      if (--this.finalPhasePoolTimer === 0) {
+    if (this.phaseId === 5) {
+      if (--this.finalPhasePoolTimer <= 0 && this.aggro) {
         this.tryPlacePools(this.aggro.location.x, this.aggro.location.y, 1);
         this.finalPhasePoolTimer = 3;
       }
@@ -439,7 +464,6 @@ export class SolHeredit extends Mob {
           nextDelay = this.attackGrapple();
           break;
         case Attacks.PHASE_TRANSITION:
-          this.specialAttackCooldown = SPECIAL_ATTACK_COOLDOWN;
           this.forceAttack = Attacks.SPEAR;
           nextDelay = this.phaseTransition(this.phaseId);
           break;
@@ -564,8 +588,10 @@ export class SolHeredit extends Mob {
   private isArenaTile(x: number, y: number) {
     // Hazards stop at the inside edge of the wallmen; never place them on the
     // perimeter tiles themselves.
-    return x > ColosseumConstants.ARENA_WEST && x < ColosseumConstants.ARENA_EAST &&
-      y > ColosseumConstants.ARENA_NORTH && y < ColosseumConstants.ARENA_SOUTH;
+    const { ARENA_WEST, ARENA_EAST, ARENA_NORTH, ARENA_SOUTH } = ColosseumConstants;
+    // The corner pillars cover the four inside corner tiles.
+    const inCorner = (x === ARENA_WEST + 1 || x === ARENA_EAST - 1) && (y === ARENA_NORTH + 1 || y === ARENA_SOUTH - 1);
+    return x > ARENA_WEST && x < ARENA_EAST && y > ARENA_NORTH && y < ARENA_SOUTH && !inCorner;
   }
 
   // Bresenham's line algorirthm
@@ -602,125 +628,50 @@ export class SolHeredit extends Mob {
   }
 
   private doFirstSpear() {
-    if (!this.aggro) return;
-    const LINE_LENGTH = 7;
-    // slam under boss
-    this.fillRect(this.location.x, this.location.y - this.size, this.location.x + this.size, this.location.y);
-    const direction = this.getAttackDirection();
-    // slam line facing player
-    switch (direction) {
-      case AttackDirection.West:
-        this.fillRect(this.location.x - 1, this.location.y - this.size, this.location.x, this.location.y);
-        this.fillLine(this.location.x - 2, this.location.y - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x - 2, this.location.y - 3, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.East:
-        this.fillRect(
-          this.location.x + this.size,
-          this.location.y - this.size,
-          this.location.x + this.size + 1,
-          this.location.y,
-        );
-        this.fillLine(this.location.x + this.size + 1, this.location.y - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size + 1, this.location.y - 3, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.North:
-        this.fillRect(
-          this.location.x,
-          this.location.y - this.size - 1,
-          this.location.x + this.size,
-          this.location.y - this.size,
-        );
-        this.fillLine(this.location.x + 1, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 3, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.South:
-        this.fillRect(this.location.x, this.location.y, this.location.x + this.size, this.location.y + 1);
-        this.fillLine(this.location.x + 1, this.location.y + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 3, this.location.y + 2, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.NorthEast:
-        this.fillLine(this.location.x + this.size - 1, this.location.y - this.size, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size, this.location.y - this.size + 1, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.SouthEast:
-        this.fillLine(this.location.x + this.size, this.location.y, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size - 1, this.location.y + 1, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.SouthWest:
-        this.fillLine(this.location.x - 1, this.location.y, direction, LINE_LENGTH);
-        this.fillLine(this.location.x, this.location.y + 1, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.NorthWest:
-        this.fillLine(this.location.x - 1, this.location.y - this.size + 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x, this.location.y - this.size, direction, LINE_LENGTH);
-        break;
-    }
+    this.slamSpear([1, 3], [[1, 0], [0, 1]]);
   }
 
   private doSecondSpear() {
+    this.slamSpear([0, 2, 4], [[0, 0], [3, 0], [0, 3]]);
+  }
+
+  /**
+   * Slam under the boss, then in lines towards the player.
+   * @param lanes offsets along the attacked side for the straight lines
+   * @param diagonalInsets first tile of each diagonal line, counted back from the
+   *   tile diagonally outside the attacked corner
+   */
+  private slamSpear(lanes: number[], diagonalInsets: [number, number][]) {
     if (!this.aggro) return;
-    const LINE_LENGTH = 7;
-    // slam under boss
-    this.fillRect(
-      this.location.x - 1,
-      this.location.y - this.size - 1,
-      this.location.x + this.size + 1,
-      this.location.y + 1,
-    );
+    const { x, y } = this.location;
+    const last = this.size - 1;
+    this.fillRect(x, y - this.size, x + this.size, y);
     const direction = this.getAttackDirection();
-    // slam line facing player
-    switch (direction) {
-      case AttackDirection.West:
-        this.fillRect(this.location.x - 1, this.location.y - this.size, this.location.x, this.location.y);
-        this.fillLine(this.location.x - 2, this.location.y, direction, LINE_LENGTH);
-        this.fillLine(this.location.x - 2, this.location.y - 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x - 2, this.location.y - 4, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.East:
-        this.fillLine(this.location.x + this.size + 1, this.location.y, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size + 1, this.location.y - 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size + 1, this.location.y - 4, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.North:
-        this.fillLine(this.location.x, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 2, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 4, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.South:
-        this.fillLine(this.location.x, this.location.y + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 2, this.location.y + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 4, this.location.y + 2, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.NorthEast:
-        this.fillLine(this.location.x + this.size + 1, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size - 2, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size + 1, this.location.y - this.size + 2, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.SouthEast:
-        this.fillLine(this.location.x + this.size + 1, this.location.y - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size + 1, this.location.y + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + this.size - 2, this.location.y + 2, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.SouthWest:
-        this.fillLine(this.location.x - 2, this.location.y + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x - 2, this.location.y - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 1, this.location.y + 2, direction, LINE_LENGTH);
-        break;
-      case AttackDirection.NorthWest:
-        this.fillLine(this.location.x - 2, this.location.y - this.size + 2, direction, LINE_LENGTH);
-        this.fillLine(this.location.x - 2, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        this.fillLine(this.location.x + 1, this.location.y - this.size - 1, direction, LINE_LENGTH);
-        break;
+    const { dx, dy } = DIRECTIONS[direction];
+    // The attacked corner, or for a straight attack the start of the attacked side.
+    const outsideX = dx > 0 ? x + this.size : dx < 0 ? x - 1 : x;
+    const outsideY = dy > 0 ? y + 1 : dy < 0 ? y - this.size : y;
+    if (dx !== 0 && dy !== 0) {
+      diagonalInsets.forEach(([insetX, insetY]) => {
+        this.fillLine(outsideX - dx * insetX, outsideY - dy * insetY, direction, DIAGONAL_SPEAR_STEPS);
+      });
+      return;
+    }
+    // The whole row beside the boss, then alternating lanes beyond it.
+    for (let offset = 0; offset <= last; offset++) {
+      const tileX = dx === 0 ? outsideX + offset : outsideX;
+      const tileY = dy === 0 ? outsideY - offset : outsideY;
+      if (lanes.includes(offset)) this.fillLine(tileX, tileY, direction, STRAIGHT_SPEAR_STEPS);
+      else if (this.isArenaTile(tileX, tileY)) this.addGroundSlam(tileX, tileY, 0);
     }
   }
 
   private doFirstShield() {
-    this.fillRect(this.location.x - 7, this.location.y - 12, this.location.x + 12, this.location.y + 7, 4);
+    this.fillRect(this.location.x - 8, this.location.y - 13, this.location.x + 13, this.location.y + 8, 4);
   }
 
   private doSecondShield() {
-    this.fillRect(this.location.x - 7, this.location.y - 12, this.location.x + 12, this.location.y + 7, 5);
+    this.fillRect(this.location.x - 8, this.location.y - 13, this.location.x + 13, this.location.y + 8, 5);
   }
 
   private attackTripleShort() {
@@ -790,10 +741,11 @@ export class SolHeredit extends Mob {
           this.grantMaxDamageRollsOnNextIncomingAttack();
         }
         // queue damage to be played this tick (remember NPCs take turn before enemy)
-        this.aggro?.addProjectile(
+        // A parried grapple shows no hitsplat.
+        if (!didParry) this.aggro?.addProjectile(
           new Projectile(
             new ParryUnblockableWeapon(),
-            didParry ? 0 : 20 + Math.floor(Random.get() * 25) + this.extraDamage(new ParryUnblockableWeapon()),
+            20 + Math.floor(Random.get() * 25) + this.extraDamage(new ParryUnblockableWeapon()),
             this,
             this.aggro,
             "stab",
@@ -871,8 +823,7 @@ export class SolHeredit extends Mob {
     DelayedAction.registerDelayedNpcAction(
       new DelayedAction(() => {
         this.tryPlacePool(x, y);
-        const numOtherPools = toPhase === 5 ? 4 : 5;
-        this.tryPlacePools(x, y, numOtherPools);
+        this.tryPlacePools(x, y, 5);
       }, 1),
     );
     this.setAggro(null);
@@ -886,8 +837,9 @@ export class SolHeredit extends Mob {
     );
     if (toPhase >= 1 && toPhase <= 4) {
       this.createLaserOrb();
-    } else if (toPhase >= 5) {
-      this.laserOrbCooldown = ENRAGE_LASER_ORB_COOLDOWN; // force laser
+    }
+    if (toPhase === 1 || toPhase >= 5) {
+      this.laserOrbCooldown = 0; // fire with the next attack
     }
     return 7;
   }
@@ -920,7 +872,9 @@ export class SolHeredit extends Mob {
       return;
     }
     this.poolCache[key] = true;
-    this.region.addEntity(new SolSandPool(this.region, { x, y }));
+    const pool = new SolSandPool(this.region, { x, y });
+    this.sandPools.push(pool);
+    this.region.addEntity(pool);
     this.region.addEntity(new GraphicsObject(
       this.region,
       { x, y },
@@ -965,23 +919,16 @@ export class SolHeredit extends Mob {
   }
 
   private fireOrbs() {
-    this.laserOrbs.forEach((orb) => orb.fire());
-    if (this.phaseId < 5) {
+    const enraged = this.phaseId >= 5;
+    this.laserOrbs.forEach((orb) => orb.fire(enraged));
+    if (!enraged) {
       this.laserOrbCooldown =
-        MIN_LASER_ORB_COOLDOWN + Math.floor(Random.get() * (MAX_LASER_ORB_COOLDOWN - MIN_LASER_ORB_COOLDOWN));
+        MIN_LASER_ORB_COOLDOWN + Math.floor(Random.get() * (MAX_LASER_ORB_COOLDOWN - MIN_LASER_ORB_COOLDOWN + 1));
     } else {
       this.laserOrbCooldown = ENRAGE_LASER_ORB_COOLDOWN;
     }
-    DelayedAction.registerDelayedAction(
-      new DelayedAction(() => {
-        SoundCache.play(LASER_CHARGE);
-      }, 3),
-    );
-    DelayedAction.registerDelayedAction(
-      new DelayedAction(() => {
-        SoundCache.play(LASER_FIRE);
-      }, 7),
-    );
+    SoundCache.play(LASER_CHARGE);
+    SoundCache.play(enraged ? ENRAGED_LASER_FIRE : LASER_FIRE);
   }
 
   create3dModel() {

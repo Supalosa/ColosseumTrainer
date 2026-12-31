@@ -152,10 +152,12 @@ const SOUTH_SPAWN_2 = { x: 23, y: 29 } as const;
 const REINFORCEMENT_DELAY_TICKS = 66;
 const FREMENNIK_ARCHER_SPAWN_TOP_LEFT = { x: 22, y: 21 } as const;
 const FREMENNIK_ARCHER_SPAWN_SIZE = 7;
-const REINFORCEMENT_START_X = 25;
+const REINFORCEMENT_COLUMNS = [25, 26, 27] as const;
 const NORTH_REINFORCEMENT_Y = 12;
-// This is the scene-debug coordinate observed for the south reinforcement row.
-const SOUTH_REINFORCEMENT_Y = 41;
+const SOUTH_REINFORCEMENT_Y = 40;
+const ARENA_CENTRE = { x: 26, y: 28 } as const;
+// NPCs never spawn within this many tiles of the player's previous tile while another spawn is free.
+const SPAWN_EXCLUSION_DISTANCE = 4;
 
 function shuffle<T>(values: readonly T[]): T[] {
   const shuffled = [...values];
@@ -179,8 +181,6 @@ function npcOrder(mob: Mob) {
   if (mob instanceof SerpentShaman) return 1;
   if (mob instanceof JavelinColossus) return 2;
   if (mob instanceof ShockwaveColossus) return 3;
-  if (mob instanceof JaguarWarrior) return 4;
-  if (mob instanceof Minotaur) return 5;
   return Number.MAX_SAFE_INTEGER;
 }
 
@@ -214,6 +214,11 @@ export class WavesRegion extends ColosseumRegion {
   southSpawns: PreconstructedNpc["type"][] = [];
   clientEffects: ClientEffects = noClientEffects;
 
+  // Tile (0, 0) is world tile (1798, 3132), which is not on a chunk boundary.
+  override get chunkOrigin() {
+    return { x: 2, y: 5 };
+  }
+
   constructor(loadouts: Loadout[] = [colosseumLoadout]) {
     super(loadouts);
     this.selectedWave = colosseumSettings.getSnapshot().waveNumber as WaveNumber;
@@ -239,10 +244,11 @@ export class WavesRegion extends ColosseumRegion {
       shockwave: Array.from({ length: 7 }, () => new WaveShockwaveColossus(this, { x: 29, y: 32 }, mobOptions)),
     };
     // Assign formation separately from combat type so an extra member can use any slot.
+    // The spawn delay holds each of them still for one tick.
     this.fremennikWarbandPool = {
-      berserker: new FremennikWarbandBerserker(this, { x: 23, y: 20 }, { cooldown: 3, positionPriority: ["south"] }),
-      seer: new FremennikWarbandSeer(this, { x: 24, y: 21 }, { cooldown: 4, positionPriority: ["east", "south"] }),
-      archer: new FremennikWarbandArcher(this, { x: 22, y: 21 }, { cooldown: 5, positionPriority: ["west", "south"] }),
+      berserker: new FremennikWarbandBerserker(this, { x: 23, y: 20 }, { cooldown: 3, spawnDelay: 2, positionPriority: ["north", "south"] }),
+      seer: new FremennikWarbandSeer(this, { x: 24, y: 21 }, { cooldown: 4, spawnDelay: 2, positionPriority: ["east", "south"] }),
+      archer: new FremennikWarbandArcher(this, { x: 22, y: 21 }, { cooldown: 5, spawnDelay: 2, positionPriority: ["west", "south"] }),
     };
     this.reinforcementMobPool = {
       jaguar: new WaveJaguarWarrior(this, { x: 25, y: 12 }, mobOptions),
@@ -408,8 +414,10 @@ export class WavesRegion extends ColosseumRegion {
     if (this.wavePhase === "waiting") return;
 
     if (this.wavePhase === "active") {
-      if (!this.reinforcementsSpawned && --this.reinforcementTicks <= 0) {
-        this.spawnReinforcements();
+      if (!this.reinforcementsSpawned) {
+        this.reinforcementTicks--;
+        if (this.reinforcementTicks === 1) this.spawnEligibilityPlayerLocation = { ...this.players[0].location };
+        if (this.reinforcementTicks <= 0) this.spawnReinforcements();
       }
       this.waveTick++;
       this.notifyWaveStateChanged();
@@ -451,7 +459,7 @@ export class WavesRegion extends ColosseumRegion {
     const randomizedMobs = shuffle(waveMobs);
     const eligibilityPlayerLocation = this.spawnEligibilityPlayerLocation ?? player.location;
     const eligibleSpawns = COLOSSEUM_SPAWN_POINTS.filter(
-      (spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, 4),
+      (spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, SPAWN_EXCLUSION_DISTANCE),
     );
     const forceDoubleSouth = colosseumSettings.getSnapshot().forceDoubleSouth;
     const southSpawns = [SOUTH_SPAWN_1, SOUTH_SPAWN_2];
@@ -515,7 +523,7 @@ export class WavesRegion extends ColosseumRegion {
     let reinforcements: Mob[];
     switch (this.preconstructedWave ? this.importedReinforcements : reinforcementsForWave(this.selectedWave)) {
       case "jaguar": reinforcements = [pool.jaguar]; break;
-      case "shaman-jaguar": reinforcements = [pool.shaman, pool.jaguar]; break;
+      case "shaman-jaguar": reinforcements = [pool.jaguar, pool.shaman]; break;
       case "minotaur": reinforcements = [pool.minotaur]; break;
       case "minotaur-shaman": reinforcements = [pool.minotaur, pool.shaman]; break;
       default:
@@ -523,18 +531,18 @@ export class WavesRegion extends ColosseumRegion {
         return;
     }
 
-    reinforcements = shuffle(reinforcements);
     const player = this.players[0];
-    const y = player.location.y <= 27 ? NORTH_REINFORCEMENT_Y : SOUTH_REINFORCEMENT_Y;
-    let x = REINFORCEMENT_START_X;
+    const eligibilityPlayerLocation = this.spawnEligibilityPlayerLocation ?? player.location;
+    const y = eligibilityPlayerLocation.y <= 26 ? NORTH_REINFORCEMENT_Y : SOUTH_REINFORCEMENT_Y;
+    const freeSpawns = shuffle(REINFORCEMENT_COLUMNS.map((x) => ({ x, y })))
+      .filter((spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, SPAWN_EXCLUSION_DISTANCE));
+    // The Jaguar or Minotaur picks first and acts first. With no free column it
+    // takes the first one, and a Shaman goes to the arena centre.
     reinforcements.forEach((mob) => {
-      mob.setLocation({ x, y });
-      x += mob.size;
+      mob.setLocation(freeSpawns.shift()
+        ?? (mob instanceof SerpentShaman ? ARENA_CENTRE : { x: REINFORCEMENT_COLUMNS[0], y }));
     });
-
-    // Preserve the randomized left-to-right allocation while restoring the
-    // Colosseum's canonical NPC processing order for insertion.
-    reinforcements.sort((first, second) => npcOrder(first) - npcOrder(second));
+    this.spawnEligibilityPlayerLocation = null;
     const aggressive = colosseumSettings.getSnapshot().npcsAggressive;
     reinforcements.forEach((mob) => {
       if (aggressive) mob.setAggro(player);

@@ -51,7 +51,7 @@ for (const [type,prayer] of [['serpent-shaman',21],['javelin-colossus',22],['min
 for (const tier of [0,1,2,3]) {
   let {arena,frame} = start(0,{wave:1,invocations:invocations(tier)})
   const extra = [0,1,3,6][tier], seen = new Set()
-  for (let i=0; i<30; i++) {
+  for (let i=0; i<25; i++) { // tier III would kill the player soon after
     const shots = frame.shots.filter(shot=>[ARCHER_SHOT,SEER_SHOT].includes(shot.id))
     const next = arena.step()
     if (shots.length) assert(frame.hp-next.hp>=extra)

@@ -33,7 +33,7 @@ const formation = (
 ): { positionPriority: [FremennikPosition, ...FremennikPosition[]] } => ({
   positionPriority: (Warbander === FremennikWarbandArcher ? ["west", "south"]
     : Warbander === FremennikWarbandSeer ? ["east", "south"]
-    : ["south"]),
+    : ["north", "south"]),
 });
 
 describe("Fremennik warband", () => {
@@ -147,6 +147,7 @@ describe("Fremennik warband", () => {
   test.each([
     [FremennikWarbandArcher, { x: 21, y: 20 }, { x: 19, y: 20 }],
     [FremennikWarbandSeer, { x: 19, y: 20 }, { x: 21, y: 20 }],
+    [FremennikWarbandBerserker, { x: 19, y: 20 }, { x: 20, y: 19 }],
   ])("%p falls back south when its preferred tile is blocked, then returns when clear", (Warbander, start, preferred) => {
     const mob = new Warbander(region, start, { ...formation(Warbander), aggro: target });
     region.addMob(mob);
@@ -155,10 +156,71 @@ describe("Fremennik warband", () => {
 
     tick(3);
 
-    expect(mob.location).toEqual({ x: 20, y: 19 });
+    expect(mob.location).toEqual({ x: 20, y: 21 });
     region.entities.splice(region.entities.indexOf(blocker), 1);
     tick(3);
     expect(mob.location).toEqual(preferred);
+  });
+
+  test.each([
+    [FremennikWarbandArcher, { x: 19, y: 20 }, { x: 18, y: 20 }, { x: 17, y: 20 }],
+    [FremennikWarbandSeer, { x: 21, y: 20 }, { x: 22, y: 20 }, { x: 23, y: 20 }],
+    [FremennikWarbandBerserker, { x: 20, y: 19 }, { x: 20, y: 18 }, { x: 20, y: 17 }],
+  ])("%p retreats when the target's move leaves it in position", (Warbander, position, targetStart, retreat) => {
+    const start = { ...target.location };
+    target.location = targetStart;
+    const mob = new Warbander(region, position, { positionPriority: [formation(Warbander).positionPriority[0]], aggro: target });
+    region.addMob(mob);
+    tick();
+    mob.location = { ...position };
+    target.location = start;
+
+    tick();
+    expect(mob.location).toEqual(retreat);
+    tick();
+    expect(mob.location).toEqual(position);
+  });
+
+  test("a retreating berserker goes south when north of the target's old tile is blocked", () => {
+    const berserker = new FremennikWarbandBerserker(region, { x: 20, y: 19 }, { ...formation(FremennikWarbandBerserker), aggro: target });
+    region.entities.push(new Entity(region, { x: 20, y: 17 }));
+    target.location = { x: 20, y: 18 };
+    region.addMob(berserker);
+    tick();
+    expect(berserker.location).toEqual({ x: 20, y: 19 });
+
+    target.location = { x: 20, y: 20 };
+    tick();
+    expect(berserker.location).toEqual({ x: 20, y: 21 });
+    tick();
+    expect(berserker.location).toEqual({ x: 20, y: 19 });
+  });
+
+  test("a seer on its south fallback tile retreats to the side of the target's old tile", () => {
+    const seer = new FremennikWarbandSeer(region, { x: 20, y: 21 }, { ...formation(FremennikWarbandSeer), aggro: target });
+    region.entities.push(new Entity(region, { x: 21, y: 20 }));
+    target.location = { x: 18, y: 20 };
+    region.addMob(seer);
+    tick();
+    seer.location = { x: 20, y: 21 };
+    target.location = { x: 20, y: 20 };
+
+    tick();
+    expect(seer.location).toEqual({ x: 19, y: 20 });
+    tick();
+    expect(seer.location).toEqual({ x: 20, y: 21 });
+  });
+
+  test("runs its full two tiles around a corner", () => {
+    const berserker = new FremennikWarbandBerserker(region, { x: 22, y: 19 }, { ...formation(FremennikWarbandBerserker), aggro: target });
+    // A pillar covers x 19-21, y 17-19, so north of the target is blocked.
+    region.entities.push(...[17, 18, 19].flatMap((y) => [19, 20, 21].map((x) => new Entity(region, { x, y }))));
+    region.addMob(berserker);
+
+    tick();
+    expect(berserker.location).toEqual({ x: 21, y: 20 });
+    tick();
+    expect(berserker.location).toEqual({ x: 20, y: 21 });
   });
 
   test.each([FremennikWarbandArcher, FremennikWarbandSeer, FremennikWarbandBerserker])(
@@ -171,7 +233,7 @@ describe("Fremennik warband", () => {
 
       tick(4);
 
-      expect(fourth.location).toEqual({ x: 20, y: 19 });
+      expect(fourth.location).toEqual({ x: 20, y: 21 });
       const regularPosition = Warbander === FremennikWarbandArcher ? { x: 19, y: 20 }
         : Warbander === FremennikWarbandSeer ? { x: 21, y: 20 }
         : { x: 20, y: 19 };
@@ -190,7 +252,7 @@ describe("Fremennik warband", () => {
 
       tick(3);
 
-      expect(mob.location).toEqual({ x: 20, y: 19 });
+      expect(mob.location).toEqual({ x: 20, y: 21 });
     },
   );
 

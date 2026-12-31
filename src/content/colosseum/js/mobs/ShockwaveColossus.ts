@@ -113,6 +113,6 @@ export class ShockwaveColossus extends Mob {
   }
 
   override get deathAnimationLength() {
-    return 3;
+    return 4;
   }
 }

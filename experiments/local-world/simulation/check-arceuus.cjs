@@ -87,9 +87,11 @@ for (const [equip,item] of [[0,27610],[27,34715]]) {
   for (let i=0;i<6;i++) step()
   send({attack:2})
   const frames = Array.from({length:5},()=>step())
-  if (equip===0) assert.deepEqual(frames[0].shots.map(s=>s.target),[2,1,3])
+  // The Seer has just crossed into the chunk to the east, so it is hit first. The Archer and
+  // Berserker still share their spawn chunk, so the higher index (2) is hit next.
+  if (equip===0) assert.deepEqual(frames[0].shots.map(s=>s.target),[2,3,2])
   else assert.deepEqual(frames[3].mobs.filter(m=>m.hits.length).map(m=>m.index),[2,3])
-  assert.equal(frames[4].shots.find(s=>s.id===1907).target,3)
+  assert.equal(frames.flatMap(f=>f.shots).find(s=>s.id===1907).target,equip===0 ? 2 : 3)
 }
 
 console.log('Arceuus casts, replacement, expiry, attacks, Death Charge and reset passed')

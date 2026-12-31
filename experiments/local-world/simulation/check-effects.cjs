@@ -95,7 +95,7 @@ const prayers = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
   const reset = step({wave:1,setup:true})
   assert.deepEqual([reset.special,reset.surge,reset.flags],[100,0,0])
 }
-// One damaging hit and two blocks in the same update, followed by silence.
+// One damaging hit and one block in the same update, followed by silence.
 {
   const {step,send,math} = create()
   math.random = () => 0.4
@@ -103,7 +103,7 @@ const prayers = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
   for (let i=0;i<11;i++) step()
   const volley = step()
   assert.deepEqual([volley.ticks,volley.hp],[6,88])
-  assert.deepEqual(volley.sounds,[[509,20],[2841,20],[2842,20]])
+  assert.deepEqual(volley.sounds,[[509,20],[2841,20]])
   assert.deepEqual(step().sounds,[])
   assert.deepEqual(step({wave:2,setup:true}).sounds,[])
 }

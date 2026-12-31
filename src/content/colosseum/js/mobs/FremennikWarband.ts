@@ -30,7 +30,8 @@ const FREM_ATTACK_SPEED = 6;
 
 class FixedMaxMeleeWeapon extends MeleeWeapon {
   constructor(private readonly fixedMaxHit: number) {
-    super();
+    // The hitsplat is observed one tick after the attack.
+    super({ setDelay: 2 });
   }
 
   override _maxHit() {
@@ -75,20 +76,48 @@ export type FremennikWarbandOptions = UnitOptions & {
 export abstract class FremennikWarbander extends Mob {
   private movedThisTick = false;
   private readonly positionPriority: readonly FremennikPosition[];
+  /** The target's tile when this member last acted without retreating. */
+  private lastTargetLocation: Location | null = null;
+  /** The priority index of the position this member is retreating from this tick, or -1. */
+  private retreatIndex = -1;
 
   constructor(region: Region, location: Location, options: FremennikWarbandOptions) {
     super(region, location, options);
     this.positionPriority = [...options.positionPriority];
   }
 
-  private targetPosition(position: FremennikPosition): Location {
-    const target = this.aggro;
+  private targetPosition(position: FremennikPosition, { x, y }: Location = this.aggro.location): Location {
+    const { size } = this.aggro;
     switch (position) {
-      case "west": return { x: target.location.x - 1, y: target.location.y };
-      case "east": return { x: target.location.x + target.size, y: target.location.y };
-      case "south": return { x: target.location.x, y: target.location.y - target.size };
-      case "north": return { x: target.location.x, y: target.location.y + 1 };
+      case "west": return { x: x - 1, y };
+      case "east": return { x: x + size, y };
+      case "south": return { x, y: y + 1 };
+      case "north": return { x, y: y - size };
     }
+  }
+
+  private isInPreferredPosition() {
+    const preferred = this.targetPosition(this.positionPriority[0]);
+    return this.location.x === preferred.x && this.location.y === preferred.y;
+  }
+
+  private pathTo(destination: Location): Location[] | null {
+    const result = Pathing.constructPaths(this.region, { ...this.location }, [destination]);
+    return result.destination?.x === destination.x && result.destination.y === destination.y ? result.path : null;
+  }
+
+  /**
+   * A target that moves so that this member already stands on its best available
+   * position makes it retreat, relative to the tile the target left.
+   */
+  private findRetreatIndex() {
+    const last = this.lastTargetLocation;
+    const target = this.aggro?.location;
+    if (!last || !target || (last.x === target.x && last.y === target.y)) return -1;
+    const index = this.positionPriority.findIndex((position) => this.pathTo(this.targetPosition(position)));
+    if (index === -1) return -1;
+    const best = this.targetPosition(this.positionPriority[index]);
+    return this.location.x === best.x && this.location.y === best.y ? index : -1;
   }
 
   override clientTick(tickPercent: number, tickTimestamp = window.performance.now()) {
@@ -134,8 +163,12 @@ export abstract class FremennikWarbander extends Mob {
 
   override movementStep() {
     const previous = { ...this.location };
+    this.retreatIndex = this.findRetreatIndex();
     super.movementStep();
     this.movedThisTick = previous.x !== this.location.x || previous.y !== this.location.y;
+    // A retreat keeps the old tile, so a target that steps back does not cause another.
+    if (this.aggro && !(this.retreatIndex >= 0 && this.movedThisTick)) this.lastTargetLocation = { ...this.aggro.location };
+    this.retreatIndex = -1;
   }
 
   get facingTarget() {
@@ -152,8 +185,7 @@ export abstract class FremennikWarbander extends Mob {
 
   override canMove() {
     if (!this.aggro || this.isFrozen() || this.isStunned() || this.isDying()) return false;
-    const preferred = this.targetPosition(this.positionPriority[0]);
-    return this.location.x !== preferred.x || this.location.y !== preferred.y;
+    return !this.isInPreferredPosition() || this.retreatIndex >= 0;
   }
 
   override getNextMovementStep() {
@@ -174,22 +206,27 @@ export abstract class FremennikWarbander extends Mob {
     }
 
     const origin = { ...this.location };
-    let pathResult: ReturnType<typeof Pathing.constructPaths> | null = null;
-    for (const position of this.positionPriority) {
-      const destination = this.targetPosition(position);
-      const candidate = Pathing.constructPaths(this.region, origin, [destination]);
-      if (candidate.destination?.x === destination.x && candidate.destination.y === destination.y) {
-        pathResult = candidate;
-        break;
-      }
+    let path: Location[] | null = null;
+    for (let index = 0; index < this.positionPriority.length && !path; index++) {
+      const targetLocation = index <= this.retreatIndex ? this.lastTargetLocation : this.aggro.location;
+      path = this.pathTo(this.targetPosition(this.positionPriority[index], targetLocation));
     }
     // Preserve the nearest reachable adjacent tile as the final fallback.
-    pathResult ??= Pathing.constructPaths(this.region, origin, seekingTiles);
-    const { path } = pathResult;
+    path ??= Pathing.constructPaths(this.region, origin, seekingTiles).path;
     if (path.length === 0) return { dx: origin.x, dy: origin.y };
 
     const step = path.length <= 2 ? path[0] : path[path.length - 3];
     return { dx: step.x, dy: step.y };
+  }
+
+  // The path already avoids obstacles. Checking its two-tile result again as one
+  // diagonal step would cut the move short at corners.
+  override getXMovementTiles(): Location[] {
+    return [];
+  }
+
+  override getYMovementTiles(): Location[] {
+    return [];
   }
 
   override get idlePoseId() {

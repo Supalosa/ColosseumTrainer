@@ -245,7 +245,7 @@ for (let t=1;t<=10;t++) {
 // encounter must neither repeat the award nor reset session progress.
 for (const [slot,item,delay,expected] of [
   [null,27275,1,{magic:70,defence:52,hitpoint:70}],
-  [0,27610,1,{range:173,hitpoint:57}],
+  [0,27610,1,{range:174,hitpoint:58}],
   [2,22325,4,{strength:61,hitpoint:20}]
 ]) {
   const arena = require('./worker-harness.cjs')('?desktop&waves')
@@ -265,11 +265,11 @@ for (const [slot,item,delay,expected] of [
   }
   assert.deepEqual(arena.step().xp,launch.xp)
   if (slot===0) {
-    // The two Berserker hits (12 + 8) get 10%, the Seer hit (19) gets
+    // The Berserker hit (12) gets 10%, the Seer (19) and Archer (8) hits get
     // 12.5%. Preserve the fractional XP between volleys.
     arena.step()
     arena.step()
-    assert.equal(arena.step().xp.hitpoint,initial.xp.hitpoint+115)
+    assert.equal(arena.step().xp.hitpoint,initial.xp.hitpoint+116)
   }
   const reset = arena.step({wave:1,setup:true})
   if (slot!==0) assert.deepEqual(reset.xp,launch.xp)
@@ -354,11 +354,17 @@ for (const [i,composition] of compositions.entries()) {
   assert(mobs.every(m=>m.hp===m.maxHp && m.hp>0))
   assert(mobs.filter(m=>warband.includes(m.id) || m.id===shaman).every(m=>m.animation===10861))
   assert.equal(new Set(mobs.map(m=>m.index)).size,mobs.length)
-  const first = step().mobs[0]
-  assert.equal(first.facing,0)
-  assert.notDeepEqual([first.x,first.y],[mobs[0].x,mobs[0].y])
+  // The warband holds still for one tick, then runs. The others move at once.
+  const tile = m => [m.x,m.y]
+  const first = step().mobs
+  assert.deepEqual(first.slice(0,3).map(tile),mobs.slice(0,3).map(tile))
+  assert.notDeepEqual(first.slice(3).map(tile),mobs.slice(3).map(tile))
   for (let t=2; t<66; t++) {
     const frame = step()
+    if (t === 2) {
+      assert.equal(frame.mobs[0].facing,0)
+      assert.notDeepEqual(tile(frame.mobs[0]),tile(mobs[0]))
+    }
     assert.equal(frame.mobs.length,mobs.length)
     if (i === 0 && t <= 18) {
       // Count from the NPC spawn frame, including the approach. Movement
@@ -412,13 +418,11 @@ for (const [i,composition] of compositions.entries()) {
   const arrival = step()
   assert.equal(arrival.ticks,66)
   const extra = arrival.mobs.slice(mobs.length)
-  const reinforcements = [[12810],[shaman,12810],[12812],[shaman,12812]]
+  const reinforcements = [[12810],[12810,shaman],[12812],[12812,shaman]]
   assert.deepEqual(extra.map(m=>m.id),reinforcements[Math.floor(i/3)])
   for (const mob of extra) assert.equal(mob.animation,({12810:10862,12811:10861,12812:10845})[mob.id])
-  // The SDK promotes new mobs to the front of its array on the next tick.
-  const moved = step().mobs
-  for (const mob of [...mobs,...extra])
-    assert.equal(moved.find(m=>m.index===mob.index)?.id,mob.id)
+  // Reinforcements keep acting after the original wave.
+  assert.deepEqual(step().mobs.map(m=>[m.index,m.id]),[...mobs,...extra].map(m=>[m.index,m.id]))
 }
 
 assert.deepEqual(charges,new Set([2681,2683,2685]))
@@ -433,7 +437,7 @@ for (let t=1; t<=29; t++) {
   assert.equal(frame.hp,t===29 ? 54 : 99)
 }
 
-// A shorter approach allows the initial Seer and Archer slots. Accurate
+// A shorter approach allows the Archer's first slot, not the Seer's. Accurate
 // attacks carry native impact graphics even when the damage roll is zero.
 math.random = () => 0.001
 start(2)
@@ -442,16 +446,89 @@ step()
 const volley = step()
 assert.deepEqual(volley.shots.map(s=>[s.id,s.end,s.impact]),[[1459,103,1460],[2673,90,0]])
 assert.deepEqual(volley.sounds,[[8339,103],[8348,90]])
+assert.deepEqual(step().shots,[])
+assert.deepEqual(step().shots.map(s=>s.id),[9])
+for (let t=6; t<10; t++) step()
 const seer = step()
 assert.deepEqual(seer.shots.map(s=>[s.id,s.impact]),[[130,131]])
-assert.equal(seer.ticks,4)
-assert.deepEqual(step().shots.map(s=>s.id),[9])
+assert.equal(seer.ticks,10)
 start(7)
 step()
 step()
 const shock = step()
 assert.deepEqual(shock.shots.map(s=>[s.id,s.end,s.impact]),[[2673,90,0],[2520,156,2254]])
 assert.deepEqual(shock.sounds,[[8348,90],[5774,156]])
+
+// A Venator shot bounces by the arena's real chunks. West of the north-west
+// pillar the Minotaur is in a lower-priority chunk than the Shaman and Javelin,
+// so the second bounce goes on to the Javelin, although the Minotaur arrived last.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.send({wave:8,aggressive:false,preconstructed:{player:{x:17,y:20},countdown:false,reinforcements:'none',npcs:[
+    {type:'serpent-shaman',x:19,y:16,attackPattern:null},{type:'javelin-colossus',x:20,y:16,attackPattern:null},
+    {type:'minotaur',x:16,y:16,attackPattern:null}]}})
+  let frame = world.step()
+  while (frame.mobs.length<3) frame = world.step()
+  const names = {12811:'shaman',12812:'minotaur',12817:'javelin'}, struck = []
+  const bow = Array.from({length:28},(_,i)=>inventory(frame,i)).indexOf(27610)
+  world.send({equip:bow,item:27610})
+  world.send({attack:frame.mobs.find(m=>m.id===12812).index})
+  for (let t=0; t<12; t++) {
+    frame = world.step()
+    for (const m of frame.mobs) if (m.hits.length) struck.push(`${t} ${names[m.id]} ${m.hits.length}`)
+  }
+  assert.deepEqual(struck,[2,6,10].flatMap(t=>[`${t} shaman 1`,`${t} minotaur 1`,`${t+1} javelin 1`]))
+}
+
+// NPCs that appear in one chunk together are ranked by index, highest first, so
+// a shot at the Archer (2) on its spawn bounces to the Seer (3), not the Berserker (1).
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  let seed = 7, shots = 0
+  world.math.random = () => (seed = (Math.imul(1664525,seed) + 1013904223) >>> 0) / 2**32
+  for (let run=0; run<10; run++) {
+    world.send({wave:1,aggressive:false})
+    let frame = world.step()
+    while (!frame.mobs.length) frame = world.step()
+    const [berserker,archer,seer] = [12816,12814,12815].map(id=>frame.mobs.find(m=>m.id===id))
+    if (new Set([berserker,archer,seer].map(m=>`${m.x>>3},${m.y>>3}`)).size>1) continue
+    world.send({equip:Array.from({length:28},(_,i)=>inventory(frame,i)).indexOf(27610),item:27610})
+    world.send({attack:archer.index})
+    do frame = world.step(); while (!frame.mobs.some(m=>m.hits.length))
+    assert.deepEqual(frame.mobs.filter(m=>m.hits.length).map(m=>m.index),[archer.index,seer.index])
+    shots++
+  }
+  assert(shots>3)
+}
+
+// Reinforcements arrive from the side the player was on a tick earlier, in
+// different columns more than four tiles away. With none free the Minotaur
+// takes the first column and the Shaman the arena centre.
+{
+  const arrivals = (wave,x,y) => {
+    const world = require('./worker-harness.cjs')('?desktop&waves')
+    let seed = 7, seen = new Set()
+    world.math.random = () => (seed = (Math.imul(1664525,seed) + 1013904223) >>> 0) / 2**32
+    for (let run=0; run<40; run++) {
+      world.send({wave,aggressive:false})
+      let frame = world.step()
+      while (!frame.mobs.length) frame = world.step()
+      world.send({target:[x-24,y-24]})
+      const before = frame.mobs.length
+      while (frame.ticks<66) frame = world.step()
+      seen.add(frame.mobs.slice(before).map(m=>[m.x-1798,3132-m.y].join()).join(' '))
+    }
+    return [...seen].sort()
+  }
+  const pairs = y => [25,26,27].flatMap(a=>[25,26,27].filter(b=>b!==a).map(b=>`${a},${y} ${b},${y}`))
+  assert.deepEqual(arrivals(1,26,26),['25,12','26,12','27,12'])
+  assert.deepEqual(arrivals(1,26,27),['25,40','26,40','27,40'])
+  assert.deepEqual(arrivals(10,26,17),pairs(12))
+  assert.deepEqual(arrivals(10,21,16),['26,12 27,12','27,12 26,12'])
+  assert.deepEqual(arrivals(10,22,16),['27,12 26,28'])
+  assert.deepEqual(arrivals(10,26,16),['25,12 26,28'])
+  assert.deepEqual(arrivals(10,30,16),['25,12 26,28'])
+}
 
 // Lose wave 11 on seeded rolls, then restart and win using only normal worker inputs.
 let seed = 1

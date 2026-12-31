@@ -136,7 +136,7 @@ export class JavelinColossus extends Mob {
       graphic(gfx.javelinColossusArtilleryExplosion.id, 0);
       reentry?.javelinLanded(tile);
       if (target.location.x === tile.x && target.location.y === tile.y && !target.isDying()) {
-        target.addProjectile(new Projectile(null, 20 + Math.floor(Random.get() * 26), this, target,
+        target.addProjectile(new Projectile(null, 3 + Math.floor(Random.get() * 43), this, target,
           "typeless", { visuals: { hidden: true } }));
       }
     }, 6));

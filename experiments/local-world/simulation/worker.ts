@@ -252,11 +252,12 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
   const pose = takeAnimation(player)
   const cast = arceuus(player).sequence
   const sequence = cast>=0 ? cast : ate ? animation.eat.id
-    : pose === Obligator.thrust ? Obligator.thrust
-    : SEMANTIC_POSE_MAP[pose as keyof typeof SEMANTIC_POSE_MAP]?.id ?? -1
+    // Some weapons name a cache sequence instead of a semantic pose.
+    : SEMANTIC_POSE_MAP[pose as keyof typeof SEMANTIC_POSE_MAP]?.id ?? pose
   if (sequence >= 0 || reset) {
     mask |= 32
-    blocks.push(...short(sequence), 0)
+    // The claw special starts with its first sound. The delay is negated on the wire.
+    blocks.push(...short(sequence), sequence === animation.dragonClawsAttack.id ? -10 : 0)
   }
   if (mask) {
     body[112] = body[112] === 0 ? 0xc0 : body[112] | 0x40

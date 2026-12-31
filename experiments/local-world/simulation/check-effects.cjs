@@ -85,11 +85,16 @@ const prayers = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
   for(let t=0;t<12 && attack.special===100;t++) attack=step()
   assert.deepEqual([attack.special,attack.flags],[50,0])
   assert.deepEqual(attack.sounds,[[4138,10],[4140,30],[4141,42],[4141,60]])
+  // Sequence 7514 with the first sound's delay, on the attack's own tick.
+  assert(attack.player.includes(Buffer.from([7514>>8,7514&255,256-10])))
   const surge = step({eat:26,item:30875})
   assert.equal(surge.mobs.find(m=>m.index===target.index).hits.length,2)
   assert.deepEqual([surge.special,surge.surge,inventory(surge,26)],[75,50,30878])
   assert.deepEqual(surge.sounds,[[2401,0],[6182,0]])
-  for(let i=1;i<10;i++) assert.equal(step().surge,50)
+  const after = Array.from({length:9},(_,i)=>step(i ? undefined : {attack:target.index}))
+  assert(after.every(frame=>frame.surge===50))
+  // Normal claw attacks play 393 at once.
+  assert(after.some(frame=>frame.sounds.some(([id])=>id===4139) && frame.player.includes(Buffer.from([393>>8,393&255,0]))))
   const blocked = step({eat:26,item:30878})
   assert.deepEqual([blocked.surge,inventory(blocked,26)],[49,30878])
   const reset = step({wave:1,setup:true})

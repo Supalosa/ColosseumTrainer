@@ -1,4 +1,5 @@
 import {DragonArrows} from '../../../../osrs-sdk/src/content/equipment/DragonArrows'
+import {NecklaceOfAnguish} from '../../../../osrs-sdk/src/content/equipment/NecklaceOfAnguish'
 import {LoadoutRegistry} from '../../../../osrs-sdk/src/content/LoadoutRegistry'
 import {Shark} from '../../../../osrs-sdk/src/content/items/Shark'
 import {Equipment,EQUIPMENT_TYPE_TO_SLOT} from '../../../../osrs-sdk/src/sdk/Equipment'
@@ -9,6 +10,7 @@ import type {Item} from '../../../../osrs-sdk/src/sdk/Item'
 import {itemId} from './worker'
 import {RangingPotion,TimedPotion,timers} from './effects'
 import {Obligator} from './obligator'
+import {bankPlace} from './bank'
 
 // Wire format: eleven equipped items in slot order followed by 28 inventory
 // items, using cache IDs (zero means empty) for both directions.
@@ -33,7 +35,9 @@ for (const item of LoadoutRegistry.values()) {
   const Type = item.constructor as new ()=>Item
   register(item,()=>new Type())
 }
+// The registry holds one item per SDK ID, and newer items borrow the IDs of these.
 register(new DragonArrows(),()=>new DragonArrows())
+register(new NecklaceOfAnguish(),()=>new NecklaceOfAnguish())
 register(new Shark(),()=>new Shark())
 register(new Obligator(),()=>new Obligator(),'Obligator')
 for (const kind of ['combat','ranged','surge'] as const) {
@@ -97,8 +101,8 @@ const PRESETS:{name:string,ids:number[],midWave?:true}[] = [
 
 export function catalog() {
   return {
-    // slot is the index in slots, or -1 for an item that is only carried.
-    items:Array.from(items,([id,{name,slot,twoHanded}])=>({id,name,slot,twoHanded})),
+    // In bank order. slot is the index in slots, or -1 for an item that is only carried.
+    items:Array.from(items,([id,{name,slot,twoHanded}])=>({id,name,slot,twoHanded})).sort((a,b)=>bankPlace(a.id)-bankPlace(b.id)),
     partial:Array.from(partial,([id,{name}])=>({id,name})),
     potions:POTIONS.map(({id,name})=>({id,name})),
     presets:PRESETS.map(preset=>({...preset,potions:DIVINE}))

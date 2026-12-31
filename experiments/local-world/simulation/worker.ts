@@ -142,11 +142,16 @@ const short = (value:number) => [value >> 8, value & 255]
 
 const smart = (value:number) => value < 128 ? [value] : short(32768+value)
 
+// Most helmets cover the head and beard. By their cache definitions, these leave them showing.
+const SHOWS_HEAD = [2581,29028] // Robin hood hat and Blood Moon helm.
+const SHOWS_BEARD = [...SHOWS_HEAD,10390,24271] // Saradomin coif and Neitiznot faceguard.
+
 function appearance(overhead:number, equipment:number[],player:Player) {
   // When armour comes off, send the default male identity kits instead
   // of leaving an invisible head, torso, arms, legs, hands or feet.
   const kit = [null,null,null,null,18,null,equipment[4] ? null : 26,
-    36,equipment[0] ? null : 0,33,42,equipment[0] ? null : 10]
+    36,equipment[0] && !SHOWS_HEAD.includes(equipment[0]) ? null : 0,33,42,
+    equipment[0] && !SHOWS_BEARD.includes(equipment[0]) ? null : 10]
   const gear = equipment.slice(0,12).flatMap((item,i) =>
     item ? short(2048+item) : kit[i] === null ? [0] : short(256+kit[i]))
   const weapon = player.equipment.weapon

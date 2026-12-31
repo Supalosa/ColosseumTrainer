@@ -31,7 +31,7 @@ key pressed for the tab a card names. It can send
 
 Add `&setups` to the URL to start players in the first built-in setup of
 `simulation/loadouts.ts` instead of the trainer's own gear. With `&catalog`,
-`self.catalog` lists the setups, items and potions. While a wave waits or after
+`self.catalog` lists the setups, items in bank order and potions. While a wave waits or after
 it clears, `{loadout: ids, potions: ids}` puts on a setup, `{spawn: id}` adds an
 item, and `{withdraw: id, count}`, `{deposit: slot, item, count}` and
 `{removeWorn: true}` work a bank. A setup lists 11 worn items, then 28 carried.

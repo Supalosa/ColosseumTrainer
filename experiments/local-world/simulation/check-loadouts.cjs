@@ -17,6 +17,10 @@ function gear() {
   return [0,1,2,3,4,5,7,9,10,12,13].map(slot=>Math.max(0,body.readUInt16LE(body.length-48+slot*3)-1))
     .concat(Array.from({length:28},(_,i)=>inventory(i)))
 }
+// Potions and food come first in the catalog, then equipment by value.
+const bank=items.map(item=>item.id), firstWorn=items.findIndex(item=>item.slot>=0)
+assert(items.slice(firstWorn).every(item=>item.slot>=0))
+assert.deepEqual([22325,26382,19547,24271,29025,29022,29028,29806,9243].map(id=>bank.indexOf(id)).filter((at,i,all)=>at<firstWorn || at<=all[i-1]),[])
 send('start')
 assert.deepEqual(gear(),Array.from(waves.ids))
 // Fill the preset's empty slots, so the next shark lands under the player.
@@ -38,6 +42,14 @@ for (const {id,name} of items) {
   tick()
   assert.equal(inventory(4),id,name)
   send({drop:4,item:id})
+}
+// Worn from the inventory, each goes to its own slot.
+for (const [id,slot] of [[29028,0],[24271,0],[19547,2],[29022,4],[29025,6],[29806,8]]) {
+  send({loadout:[...Array(11).fill(0),id,...Array(27).fill(0)]})
+  send({equip:0,item:id})
+  tick()
+  assert.equal(gear()[slot],id)
+  assert.equal(inventory(0),0)
 }
 send({loadout:sol.ids})
 tick()

@@ -34,6 +34,7 @@ export const ORB_SHOOT_DIRECTIONS = {
   [Edge.WEST]: { x: 1, y: 0 },
 };
 
+// The track along each edge, from the end its crystal appears near.
 const EDGE_BOUNDARIES: { [edge in Edge]: [Location, Location] } = {
   [Edge.NORTH]: [
     { x: ColosseumConstants.ARENA_WEST + 2, y: ColosseumConstants.ARENA_NORTH + 1 },
@@ -44,20 +45,13 @@ const EDGE_BOUNDARIES: { [edge in Edge]: [Location, Location] } = {
     { x: ColosseumConstants.ARENA_EAST - 2, y: ColosseumConstants.ARENA_SOUTH - 1 },
   ],
   [Edge.EAST]: [
-    { x: ColosseumConstants.ARENA_EAST - 1, y: ColosseumConstants.ARENA_NORTH + 2 },
     { x: ColosseumConstants.ARENA_EAST - 1, y: ColosseumConstants.ARENA_SOUTH - 2 },
+    { x: ColosseumConstants.ARENA_EAST - 1, y: ColosseumConstants.ARENA_NORTH + 2 },
   ],
   [Edge.WEST]: [
-    { x: ColosseumConstants.ARENA_WEST + 1, y: ColosseumConstants.ARENA_NORTH + 2 },
     { x: ColosseumConstants.ARENA_WEST + 1, y: ColosseumConstants.ARENA_SOUTH - 2 },
+    { x: ColosseumConstants.ARENA_WEST + 1, y: ColosseumConstants.ARENA_NORTH + 2 },
   ],
-};
-
-const pickLocation = (edge: Edge): Location => {
-  const boundaries = EDGE_BOUNDARIES[edge];
-  const x = boundaries[0].x + Math.floor(Math.random() * (boundaries[1].x - boundaries[0].x));
-  const y = boundaries[0].y + Math.floor(Math.random() * (boundaries[1].y - boundaries[0].y));
-  return { x, y };
 };
 
 // Each tile starts three client cycles (60 ms) after the one before it.
@@ -102,8 +96,8 @@ export class LaserOrb extends Entity {
   /** The sequence that starts this tick, for a client that draws the NPC. The client clears it. */
   animation: LaserOrbAnimations | null = LaserOrbAnimations.Appear;
   age = 0;
-  moveTick = 2; // first step three ticks after it appears
-  direction = { x: 0, y: 0 };
+  moveTick: number;
+  private target: Location;
   lastLocation: Location;
   firingFreeze = 0;
   private hitFreeze = 3;
@@ -111,8 +105,12 @@ export class LaserOrb extends Entity {
   private boundaries: [Location, Location];
 
   static onEdge(region: Region, edge: Edge) {
-    const boundaries = pickLocation(edge);
-    return new LaserOrb(region, boundaries, edge);
+    // It appears on one of the three tiles at the start of its track.
+    const [start, end] = EDGE_BOUNDARIES[edge];
+    const offset = Math.floor(Math.random() * 3);
+    const x = start.x + Math.sign(end.x - start.x) * offset;
+    const y = start.y + Math.sign(end.y - start.y) * offset;
+    return new LaserOrb(region, { x, y }, edge);
   }
 
   constructor(
@@ -121,16 +119,13 @@ export class LaserOrb extends Entity {
     public edge: Edge,
   ) {
     super(region, location);
-    const pick = Math.floor(Math.random() * 2);
-    this.boundaries = EDGE_BOUNDARIES[edge];
-    let moveTowards = this.boundaries[pick];
-    if (moveTowards.x === this.location.x && moveTowards.y === this.location.y) {
-      moveTowards = this.boundaries[(pick + 1) % 2];
-    }
-    this.direction = {
-      x: Math.sign(moveTowards.x - this.location.x),
-      y: Math.sign(moveTowards.y - this.location.y),
-    };
+    const [start, end] = EDGE_BOUNDARIES[edge];
+    this.boundaries = [start, end];
+    // It first steps towards the near end, then turns. From the end tile it sets off a tick later.
+    const towardsStart = { x: Math.sign(start.x - location.x), y: Math.sign(start.y - location.y) };
+    const onStart = towardsStart.x === 0 && towardsStart.y === 0;
+    this.target = onStart ? end : { x: location.x + towardsStart.x, y: location.y + towardsStart.y };
+    this.moveTick = onStart ? 3 : 2;
     this.lastLocation = {
       x: this.location.x,
       y: this.location.y,
@@ -161,12 +156,6 @@ export class LaserOrb extends Entity {
   public fire(enraged = false) {
     if (this.moveTick === 1) {
       // The recorded crystals never step on the tick a volley starts. Take back the step made earlier this tick.
-      if (this.location.x !== this.lastLocation.x || this.location.y !== this.lastLocation.y) {
-        this.direction = {
-          x: this.location.x - this.lastLocation.x,
-          y: this.location.y - this.lastLocation.y,
-        };
-      }
       this.location = { ...this.lastLocation };
     }
     this.firingFreeze = 9;
@@ -245,15 +234,12 @@ export class LaserOrb extends Entity {
         x: this.location.x,
         y: this.location.y,
       };
-      this.location.x += this.direction.x;
-      this.location.y += this.direction.y;
-      // reverse direction
-      if (
-        (this.location.x === this.boundaries[0].x && this.location.y === this.boundaries[0].y) ||
-        (this.location.x === this.boundaries[1].x && this.location.y === this.boundaries[1].y)
-      ) {
-        this.direction = { x: -this.direction.x, y: -this.direction.y };
+      if (this.location.x === this.target.x && this.location.y === this.target.y) {
+        const [start, end] = this.boundaries;
+        this.target = this.target === end ? start : end;
       }
+      this.location.x += Math.sign(this.target.x - this.location.x);
+      this.location.y += Math.sign(this.target.y - this.location.y);
       this.moveTick = 2;
     }
     if (this.firingFreeze === this.hitFreeze) {

@@ -4,7 +4,7 @@ import type {Attempt,Replay} from './replay-codec'
 // different frame from the same attempt and messages, including changes in the
 // trainer, the SDK or loadouts.ts. A replay from another version still plays if
 // every frame matches, so this only explains one that does not.
-export const SIM_VERSION = 9
+export const SIM_VERSION = 10
 
 // An attempt begins where the worker builds a fresh player from setup: at load,
 // at a restart to setup and at a retry. The worker then resets its carried state

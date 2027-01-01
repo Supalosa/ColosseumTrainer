@@ -2,6 +2,7 @@ import "../../../../test/setupFiles";
 
 import { DelayedAction, EquipmentControls, EquipmentTypes, Player, Random, Settings, TestRegion, Viewport, World } from "osrs-sdk";
 import { colosseumSettings } from "../js/ColosseumSettings";
+import { Edge, LaserOrb } from "../js/entities/LaserOrb";
 import { Attacks, SolHeredit } from "../js/mobs/SolHeredit";
 
 type SolGrappleTestAccess = {
@@ -274,6 +275,40 @@ describe("sol heredit attacks", () => {
       world.tickWorld();
       expect([boss.phaseId, boss.laserOrbs.length]).toEqual([1, 0]);
     });
+  });
+
+  // Recorded: north and south crystals start at the west end, east and west ones at the south end.
+  test.each([
+    ["north", Edge.NORTH, { x: 21, y: 19 }, { x: 1, y: 0 }],
+    ["east", Edge.EAST, { x: 33, y: 31 }, { x: 0, y: -1 }],
+    ["south", Edge.SOUTH, { x: 21, y: 32 }, { x: 1, y: 0 }],
+    ["west", Edge.WEST, { x: 20, y: 31 }, { x: 0, y: -1 }],
+  ])("the %s crystal starts near one end, steps towards it and then patrols its edge", (_name, edge, end, along) => {
+    const random = jest.spyOn(Math, "random");
+    const track = (roll: number, ticks: number, volley = -1) => {
+      random.mockReturnValue(roll);
+      const orb = LaserOrb.onEdge(region, edge);
+      const at = () => {
+        const offset = (orb.location.x - end.x) * along.x + (orb.location.y - end.y) * along.y;
+        expect(orb.location).toEqual({ x: end.x + along.x * offset, y: end.y + along.y * offset });
+        return offset;
+      };
+      const steps: [number, number][] = [[0, at()]];
+      for (let tick = 1; tick <= ticks; tick++) {
+        orb.tick();
+        if (tick === volley) orb.fire();
+        if (at() !== steps[steps.length - 1][1]) steps.push([tick, at()]);
+      }
+      return steps;
+    };
+    expect(track(0, 6)).toEqual([[0, 0], [4, 1], [6, 2]]);
+    expect(track(0.5, 7)).toEqual([[0, 1], [3, 0], [5, 1], [7, 2]]);
+    expect(track(0.99, 7)).toEqual([[0, 2], [3, 1], [5, 2], [7, 3]]);
+    expect(track(0.99, 50).slice(10, 14)).toEqual([[21, 10], [23, 11], [25, 10], [27, 9]]);
+    expect(track(0.99, 50).slice(-3)).toEqual([[45, 0], [47, 1], [49, 2]]);
+    // A volley on a step's tick holds that step back until ten ticks later.
+    expect(track(0.99, 15, 3)).toEqual([[0, 2], [13, 1], [15, 2]]);
+    random.mockRestore();
   });
 
   test("sand pools stop hurting when the boss dies", () => {

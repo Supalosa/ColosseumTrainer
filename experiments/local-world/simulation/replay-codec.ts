@@ -1,36 +1,37 @@
-// Replay link format 1: deflate-raw of the body below, as base64url.
+// Replay link format 2: deflate-raw of the body below, as base64url.
 //
-//   u8 format (1)            u8 trainer (1 = Colosseum)
-//   u32 SIM_VERSION
-//   u8 settings length, then the trainer's settings (Colosseum: solarFlare,
-//     then the setup's active potions as bits)
-//   the attempt: u32 seed, u8 wave | south<<4 | aggressive<<5 | reset<<6,
-//     the last tile sent (2 signed varints), session XP (u8 count, then name and tenths),
-//     39 gear IDs (11 worn, 28 carried) and the floor (varint count, then ID and tile)
+//   u8 format (2)            u8 trainer, numbered by the client
+//   u32 SIM_VERSION, which only explains a replay that no longer matches
+//   the attempt: u32 seed, varint wave, the last tile sent (2 signed varints),
+//     session XP (u8 count, then skill and tenths), 39 gear IDs (11 worn, 28 carried),
+//     the floor (varint count, then ID and tile), the setup's active potions as bits,
+//     and the trainer's own numbers (u8 count, then signed varints)
 //   varint ticks             u32 frame hash from the attempt's start through those ticks
 //   varint view start        varint view end     (the ticks a viewer is shown)
 //   actions: u8 opcode<<3 | tick delta (7 = a varint of delta-7 follows), then its fields
 //
-// Every message the worker handled is stored exactly. A message no opcode
+// Every message that can change the fight is stored exactly. One no opcode
 // matches cannot be shared, so links never carry arbitrary JSON.
-export const FORMAT = 1
-export const COLOSSEUM = 1
-const MAX_TICKS = 100_000, MAX_ACTIONS = 100_000, MAX_BYTES = 1 << 20
+// A layout is text here. The client turns it into the worker's preconstructed
+// wave and back, so links to layouts and to fights can share one encoding.
+export const FORMAT = 2
+const MAX_TICKS = 100_000, MAX_ACTIONS = 100_000, MAX_BYTES = 1 << 20, MAX_LAYOUT = 400
 
-/** Where an attempt begins: what the worker builds from setup, then resets and reseeds. */
+/** Where an attempt begins: what the worker builds from setup, then resets and reseeds. state is the trainer's own. */
 export type Attempt = {
-  seed:number, wave:number, south:boolean, aggressive:boolean, reset:boolean,
-  tile:[number,number], xp:[string,number][], gear:number[], floor:[number,number,number][], potions:number
+  seed:number, wave:number, tile:[number,number], xp:[string,number][], gear:number[], floor:[number,number,number][], potions:number, state:number[]
 }
 export type Replay = {
-  sim:number, solarFlare:number, attempt:Attempt,
-  ticks:number, check:number, view:[number,number], events:[number,any][]
+  trainer:number, sim:number, attempt:Attempt, ticks:number, check:number, view:[number,number], events:[number,any][]
 }
 const GEAR = 39
 export class ReplayError extends Error {}
 
+// Places in these lists are part of the format. Append, and never reorder.
 const NPC_TYPES = ['serpent-shaman','javelin-colossus','jaguar-warrior','manticore','minotaur','shockwave-colossus']
-const REINFORCEMENTS = ['none','jaguar','shaman-jaguar','minotaur','minotaur-shaman']
+const SKILLS = ['attack','defence','strength','range','magic','hitpoint']
+const INVOCATIONS = ['mantimayhem','reentry','blasphemy','relentless','quartet','totemic','doom','solarflare','myopia','frailty']
+const ATTACKS = ['spear','shield','triple','grapple','phases']
 
 class Writer {
   bytes:number[] = []
@@ -103,68 +104,63 @@ const OPS:Op[] = [
             (w => { for (const list of [m.loadout,m.potions]) { w.u8(list.length); for (const v of list) w.uv(v) } }),
           r => ({loadout:Array.from({length:r.u8()}, () => r.uv()), potions:Array.from({length:r.u8()}, () => r.uv())})],
   /*22*/ [m => only(m,'solPhase') && byte(m.solPhase) && (w => w.u8(m.solPhase)), r => ({solPhase:r.u8()})],
+  /*23*/ flag('skipEntrance'),
 ]
 
-// The worker reads south===true, aggressive!==false and a truthy setup, and
-// clients always send all three, so one byte holds a whole Start.
+// A Start's three switches, then which of its choices follow. Missing switches mean what the worker takes them for.
 function writeWave(m:any) {
-  if (!only(m,'wave','south','aggressive','setup','preconstructed') || !int(m.wave) || m.wave > 15) return false
-  if (![m.south,m.aggressive,m.setup].every(v => typeof v === 'boolean')) return false
-  const p = m.preconstructed
-  if (p !== undefined && !preconstructedOk(p)) return false
+  if (!only(m,'wave','south','aggressive','setup','preconstructed','invocations','southSpawns','entrance','withoutAttacks') || !byte(m.wave)) return false
+  if (![m.south,m.aggressive,m.setup,m.entrance].every(v => v === undefined || typeof v === 'boolean')) return false
+  const {preconstructed:layout, invocations, southSpawns:south, withoutAttacks:without} = m
+  if (layout !== undefined && (typeof layout !== 'string' || !/^[ -~]+$/.test(layout) || layout.length > MAX_LAYOUT)) return false
+  if (invocations !== undefined && (!only(invocations,...INVOCATIONS) || !Object.values(invocations).every(tier => byte(tier) && (tier as number) < 16))) return false
+  if (south !== undefined && !(Array.isArray(south) && south.length < 16 && south.every(type => NPC_TYPES.includes(type)))) return false
+  if (without !== undefined && !(Array.isArray(without) && without.every(attack => ATTACKS.includes(attack)))) return false
   return (w:Writer) => {
-    w.u8(m.wave | +m.south<<4 | +m.aggressive<<5 | +m.setup<<6 | +(p !== undefined)<<7)
-    if (p === undefined) return
-    w.u8(p.npcs.length | +p.countdown<<6 | +(p.player !== null)<<7)
-    w.u8(p.reinforcements === undefined ? 0 : 1+REINFORCEMENTS.indexOf(p.reinforcements))
-    if (p.player) { w.u8(p.player.x); w.u8(p.player.y) }
-    for (const n of p.npcs) {
-      w.u8(NPC_TYPES.indexOf(n.type) | +(n.attackPattern !== null)<<3); w.u8(n.x); w.u8(n.y)
-      if (n.attackPattern !== null) w.str(n.attackPattern)
+    w.u8(m.wave)
+    w.u8(Number(m.south === true) | Number(m.aggressive !== false)<<1 | Number(m.setup === true)<<2 | Number(m.entrance === true)<<3 |
+      Number(layout !== undefined)<<4 | Number(invocations !== undefined)<<5 | Number(south !== undefined)<<6 | Number(without !== undefined)<<7)
+    if (layout !== undefined) w.str(layout)
+    if (invocations !== undefined) {
+      const chosen = Object.entries(invocations)
+      w.u8(chosen.length)
+      for (const [name,tier] of chosen) w.u8(INVOCATIONS.indexOf(name)<<4 | tier as number)
     }
+    if (south !== undefined) { w.u8(south.length); for (const type of south) w.u8(NPC_TYPES.indexOf(type)) }
+    if (without !== undefined) w.u8(ATTACKS.reduce((bits,attack,i) => without.includes(attack) ? bits | 1<<i : bits,0))
   }
 }
-function preconstructedOk(p:any) {
-  return only(p,'npcs','player','countdown','reinforcements') && Array.isArray(p.npcs) && p.npcs.length > 0 && p.npcs.length < 64 &&
-    typeof p.countdown === 'boolean' && (p.reinforcements === undefined || REINFORCEMENTS.includes(p.reinforcements)) &&
-    (p.player === null || (only(p.player,'x','y') && byte(p.player.x) && byte(p.player.y))) &&
-    p.npcs.every((n:any) => only(n,'type','x','y','attackPattern') && NPC_TYPES.includes(n.type) && byte(n.x) && byte(n.y) &&
-      (n.attackPattern === null || typeof n.attackPattern === 'string'))
+function named(list:string[], i:number) {
+  if (i >= list.length) throw new ReplayError('The replay link is damaged')
+  return list[i]
 }
 function readWave(r:Reader) {
-  const b = r.u8()
-  const m:any = {wave:b & 15, south:!!(b & 16), aggressive:!!(b & 32), setup:!!(b & 64)}
-  if (!(b & 128)) return m
-  const h = r.u8(), rf = r.u8()
-  const p:any = {npcs:[], player:null, countdown:!!(h & 64)}
-  if (h & 128) p.player = {x:r.u8(), y:r.u8()}
-  for (let i = 0; i < (h & 63); i++) {
-    const t = r.u8()
-    if ((t & 7) >= NPC_TYPES.length) throw new ReplayError('The replay link names an unknown NPC')
-    p.npcs.push({type:NPC_TYPES[t & 7], x:r.u8(), y:r.u8(), attackPattern:t & 8 ? r.str() : null})
+  const wave = r.u8(), b = r.u8()
+  const m:any = {wave, south:!!(b & 1), aggressive:!!(b & 2), setup:!!(b & 4)}
+  if (b & 8) m.entrance = true
+  if (b & 16) {
+    m.preconstructed = r.str()
+    if (!/^[ -~]+$/.test(m.preconstructed) || m.preconstructed.length > MAX_LAYOUT) throw new ReplayError('The replay link is damaged')
   }
-  if (rf) {
-    if (rf > REINFORCEMENTS.length) throw new ReplayError('The replay link is damaged')
-    p.reinforcements = REINFORCEMENTS[rf-1]
-  }
-  m.preconstructed = p
+  if (b & 32) m.invocations = Object.fromEntries(Array.from({length:r.u8()}, () => { const v = r.u8(); return [named(INVOCATIONS,v>>4), v & 15] }))
+  if (b & 64) m.southSpawns = Array.from({length:r.u8()}, () => named(NPC_TYPES,r.u8()))
+  if (b & 128) { const bits = r.u8(); m.withoutAttacks = ATTACKS.filter((_,i) => bits & 1<<i) }
   return m
 }
 
 export function encodeBody(replay:Replay):Uint8Array {
-  const w = new Writer()
-  w.u8(FORMAT); w.u8(COLOSSEUM); w.u32(replay.sim)
-  w.u8(2); w.u8(replay.solarFlare); w.u8(replay.attempt.potions)
-  const a = replay.attempt
-  if (a.gear.length !== GEAR || a.xp.length > 255 || ![a.wave, ...a.gear].every(int) || a.wave > 15)
+  const w = new Writer(), a = replay.attempt
+  w.u8(FORMAT); w.u8(replay.trainer); w.u32(replay.sim)
+  if (a.gear.length !== GEAR || ![a.wave, a.potions, ...a.gear].every(int) || !a.state.every(sint) || !a.xp.every(([skill]) => SKILLS.includes(skill)))
     throw new ReplayError('This attempt cannot be stored in a replay link')
-  w.u32(a.seed); w.u8(a.wave | +a.south<<4 | +a.aggressive<<5 | +a.reset<<6)
-  w.sv(a.tile[0]); w.sv(a.tile[1])
+  w.u32(a.seed); w.uv(a.wave); w.sv(a.tile[0]); w.sv(a.tile[1])
   w.u8(a.xp.length)
-  for (const [skill,tenths] of a.xp) { w.str(skill); w.uv(tenths) }
+  for (const [skill,tenths] of a.xp) { w.u8(SKILLS.indexOf(skill)); w.uv(tenths) }
   for (const id of a.gear) w.uv(id)
   w.uv(a.floor.length)
   for (const [id,x,y] of a.floor) { w.uv(id); w.sv(x); w.sv(y) }
+  w.uv(a.potions); w.u8(a.state.length)
+  for (const v of a.state) w.sv(v)
   w.uv(replay.ticks); w.u32(replay.check); w.uv(replay.view[0]); w.uv(replay.view[1])
   let last = 0
   for (const [tick,message] of replay.events) {
@@ -184,24 +180,17 @@ export function decodeBody(buf:Uint8Array):Replay {
   const r = new Reader(buf)
   const format = r.u8()
   if (format !== FORMAT) throw new ReplayError(format > FORMAT ? 'This replay needs a newer trainer version' : 'This replay link is damaged')
-  if (r.u8() !== COLOSSEUM) throw new ReplayError('This replay is for another trainer')
-  const sim = r.u32()
-  const settings = r.u8()
-  if (settings < 1) throw new ReplayError('The replay link is damaged')
-  const solarFlare = r.u8()
-  const potions = settings > 1 ? r.u8() : 0
-  for (let i = 2; i < settings; i++) r.u8() // settings a later version added
-  const seed = r.u32(), flags = r.u8()
+  const trainer = r.u8(), sim = r.u32(), seed = r.u32(), wave = r.uv()
   const tile:[number,number] = [r.sv(), r.sv()]
-  const xp:[string,number][] = Array.from({length:r.u8()}, () => [r.str(), r.uv()])
+  const xp = Array.from({length:r.u8()}, () => [named(SKILLS,r.u8()), r.uv()] as [string,number])
   const gear = Array.from({length:GEAR}, () => r.uv())
   const floorCount = r.uv()
   if (floorCount > 1000) throw new ReplayError('The replay link is damaged')
   const floor = Array.from({length:floorCount}, () => [r.uv(), r.sv(), r.sv()] as [number,number,number])
-  const attempt:Attempt = {seed, wave:flags & 15, south:!!(flags & 16), aggressive:!!(flags & 32), reset:!!(flags & 64), tile, xp, gear, floor, potions}
+  const potions = r.uv(), state = Array.from({length:r.u8()}, () => r.sv())
+  const attempt:Attempt = {seed, wave, tile, xp, gear, floor, potions, state}
   const ticks = r.uv(), check = r.u32(), view:[number,number] = [r.uv(), r.uv()]
-  if (attempt.wave < 1 || attempt.wave > 12 || solarFlare > 3 || ticks > MAX_TICKS || view[0] > view[1] || view[1] > ticks)
-    throw new ReplayError('The replay link is damaged')
+  if (wave < 1 || wave > 255 || ticks > MAX_TICKS || view[0] > view[1] || view[1] > ticks) throw new ReplayError('The replay link is damaged')
   const events:[number,any][] = []
   let t = 0
   while (!r.done) {
@@ -211,7 +200,7 @@ export function decodeBody(buf:Uint8Array):Replay {
     if (t > ticks) throw new ReplayError('The replay link is damaged')
     events.push([t, op[1](r)])
   }
-  return {sim, solarFlare, attempt, ticks, check, view, events}
+  return {trainer, sim, attempt, ticks, check, view, events}
 }
 
 const b64 = (bytes:Uint8Array) => {
@@ -243,10 +232,11 @@ export async function encodeReplay(replay:Replay):Promise<string> {
 
 export async function decodeReplay(text:string):Promise<Replay> {
   if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new ReplayError('The replay link is damaged')
-  const binary = atob(text.replace(/-/g,'+').replace(/_/g,'/'))
-  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0))
   let body
-  try { body = await pipe(bytes, new DecompressionStream('deflate-raw'), MAX_BYTES) }
+  try {
+    const bytes = Uint8Array.from(atob(text.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0))
+    body = await pipe(bytes, new DecompressionStream('deflate-raw'), MAX_BYTES)
+  }
   catch (e) { throw e instanceof ReplayError ? e : new ReplayError('The replay link is damaged') }
   return decodeBody(body)
 }

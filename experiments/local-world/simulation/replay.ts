@@ -1,23 +1,21 @@
-import {decodeReplay,encodeReplay,ReplayError,type Attempt,type Replay} from './replay-codec'
+import type {Attempt,Replay} from './replay-codec'
 
 // The worker's behaviour version. Bump it whenever the worker could compute a
 // different frame from the same attempt and messages, including changes in the
-// trainer, the SDK or loadouts.ts. Replays play only on the same version.
-export const SIM_VERSION = 7
+// trainer, the SDK or loadouts.ts. A replay from another version still plays if
+// every frame matches, so this only explains one that does not.
+export const SIM_VERSION = 9
 
 // An attempt begins where the worker builds a fresh player from setup: at load,
 // at a restart to setup and at a retry. The worker then resets its carried state
 // and reseeds, so the attempt record below plus the messages that follow
-// reproduce every later frame. A link holds one attempt, never earlier ones.
-const params = new URLSearchParams(self.location?.search)
-const replaying = params.has('replay')
-const solarFlare = () => { const flare = Number(params.get('solarFlare')); return [1,2,3].includes(flare) ? flare : 0 }
-
+// reproduce every later frame. A recording holds one attempt, never earlier ones,
+// but a run that goes on after a clear is all one attempt.
+let attempt:Attempt|null = null, events:[number,unknown][] = []
 let ticks = 0
-const events:[number,unknown][] = []
 export function countTick() { ticks++ }
 
-// FNV-1a over every frame posted since the attempt began, chained across frames.
+// FNV-1a over every frame since the attempt began, chained across frames.
 const BASIS = 0x811c9dc5
 let check = BASIS
 export function hashFrame(frame:Uint8Array) {
@@ -26,66 +24,151 @@ export function hashFrame(frame:Uint8Array) {
   check = h >>> 0
 }
 
-type Boundary = {attempt:Attempt|null, ticks:number, index:number}
-let boundary:Boundary = {attempt:null, ticks:0, index:0}
-// Starts since the boundary, the latest one's tick, and the attempt as it stood when its wave ended.
-let starts = 0, waveStart = -1, previousPhase = ''
-let finished:{boundary:Boundary, start:number, ticks:number, check:number, count:number, starts:number} | undefined
+let waveStart = 0, previousPhase = ''
+let finished:{attempt:Attempt|null, events:[number,unknown][], count:number, start:number, ticks:number, check:number} | undefined
+
+const startsWave = (data:any) => Number.isInteger(data?.wave) && !data.setup
+// Start only launches the clock, and the others only a tutorial, which cannot be shared.
+const ignored = (data:any) => data === 'start' || typeof data?.paused === 'boolean' || ['tutorialPause','dismiss','tab'].some(key => data?.[key] !== undefined)
 
 export function recordMessage(data:any) {
-  // Start only launches the clock, which a replay drives itself.
-  if (replaying || data === 'start') return
+  if (ignored(data)) return
   events.push([ticks, JSON.parse(JSON.stringify(data))])
-  if (Number.isInteger(data?.wave) && !data.setup) { starts++; waveStart = ticks }
+  if (startsWave(data)) waveStart = ticks
 }
 
-/** A new attempt from setup. trigger is the message that began it; a retry's Start belongs to the attempt. */
-export function beginAttempt(attempt:Attempt|null, trigger:any) {
+/** A new attempt, or null for one a replay cannot hold. trigger is the message that began it; a retry's Start belongs to the attempt. */
+export function beginAttempt(next:Attempt|null, trigger:unknown) {
+  const start = startsWave(trigger) ? events.at(-1) : undefined
+  attempt = next
+  events = start ? [[0, start[1]]] : []
+  ticks = waveStart = 0
   check = BASIS
-  if (replaying) return
-  const retry = Number.isInteger(trigger?.wave) && !trigger.setup
-  boundary = {attempt, ticks, index:events.length - (retry ? 1 : 0)}
-  starts = retry ? 1 : 0
 }
 
-/** Called after each tick's frame, so the snapshot's hash covers the frame that ended the wave. */
-export function observePhase(phase:string|undefined) {
-  const ended = (phase === 'cleared' || phase === 'dead') && (previousPhase === 'active' || previousPhase === 'countdown')
-  if (ended && !replaying) finished = {boundary, start:waveStart, ticks, check, count:events.length, starts}
-  previousPhase = phase ?? ''
+/** Called after each tick's frame, so the recording's hash covers the frame that ended the wave. */
+export function observePhase(phase = '') {
+  if ((phase === 'cleared' || phase === 'dead') && (previousPhase === 'active' || previousPhase === 'countdown'))
+    finished = {attempt, events, count:events.length, start:waveStart, ticks, check}
+  previousPhase = phase
 }
 
-/** The latest finished wave and the setup before it, as a link payload. Refuses anything it can't isolate. */
-export async function exportWave(resumed:boolean):Promise<string> {
-  if (resumed) throw new ReplayError('This session was restored after a reload, so its waves cannot be shared')
-  if (!finished) throw new ReplayError('Finish a wave before copying its replay')
-  const {boundary:{attempt, ticks:from, index}, start, ticks:end, check:hash, count, starts:started} = finished
-  if (started !== 1) throw new ReplayError('This wave continued from the last one. Start a wave from setup to share it.')
-  if (!attempt) throw new ReplayError('Replays cannot store tutorials or an item in this setup yet')
-  return encodeReplay({sim:SIM_VERSION, solarFlare:solarFlare(), attempt, ticks:end-from, check:hash,
-    view:[start-from, end-from], events:events.slice(index, count).map(([t,m]) => [t-from, m])})
+/** The latest finished wave and everything before it in its attempt. trainer is the client's to fill in. */
+export function exportReplay():Replay {
+  if (!finished) throw Error('Finish a wave before sharing it')
+  if (!finished.attempt) throw Error('A replay cannot hold a tutorial, or an item in this setup')
+  const {attempt, events, count, start, ticks, check} = finished
+  return {trainer:0, sim:SIM_VERSION, attempt, ticks, check, view:[start, ticks], events:events.slice(0, count)}
+}
+
+/** What a worker gives to play replays. */
+export type Player = {
+  /** Rebuild the attempt, and begin it with beginAttempt. */
+  apply(attempt:Attempt):void
+  handle(data:unknown):void
+  tick():void
+  /** Where each tick's frame goes. */
+  output(to:(frame:Uint8Array) => void):void
+  post(frame:Uint8Array):void
+  /** A login and the first frame after it, for a client that saw none of the attempt. */
+  open():Uint8Array[]
+  /** The world as it stands, for a client that shows any other moment. Changes nothing that follows. */
+  keyFrame():Uint8Array
+  /** Go on as live play from here. */
+  live():void
 }
 
 /**
- * In replay mode the worker ignores live input. {verify: link payload} or {inflate: Replay}
- * rebuilds the attempt, plays its messages at once and posts {inflated} with whether every frame matched.
+ * The messages of a worker opened with ?replay, which takes no input until it is live.
+ *   {check: Replay} plays it all at once and answers {matches}, or {matches: false, error}.
+ *   {play: Replay}, with a port, does so too, answers on the port, and if it matches opens the fight where the viewer
+ *     starts. 'start' runs it. The port gets {tick, ticks, actions} after each tick shown, counted from the viewer's
+ *     start, with the messages the player sent before the next one.
+ *   {seek: tick} shows that tick at once. {paused} and {speed} control the clock.
+ *   {live: true} goes on as live play from the tick shown, and answers {live: true} on the port.
  */
-export function replayHandler(handle:(data:unknown)=>void, tick:()=>void, apply:(attempt:Attempt)=>void) {
-  return ({data}:{data:any}) => {
-    if (data?.verify === undefined && data?.inflate === undefined) return
-    const decoded:Promise<Replay> = data.verify !== undefined ? decodeReplay(String(data.verify)) : Promise.resolve(data.inflate)
-    decoded.then(replay => {
-      if (replay.sim !== SIM_VERSION) throw new ReplayError('This replay comes from another trainer version')
-      if (replay.solarFlare !== solarFlare()) throw new ReplayError('This replay needs another Solar Flare setting')
-      apply(replay.attempt)
-      let t = 0, i = 0
-      for (;;) {
-        while (i < replay.events.length && replay.events[i][0] === t) handle(replay.events[i++][1])
-        if (t >= replay.ticks) break
-        tick()
-        t++
+export function replayHandler(player:Player) {
+  let replay:Replay, at = 0, next = 0, port:MessagePort|undefined
+  // What a viewer can see, from its start: each tick's frame, and the same moment as a key frame to jump to.
+  let frames:Uint8Array[] = [], keys:Uint8Array[] = [], shown = 0
+  let speed = 1, paused = false, running = false, timer:ReturnType<typeof setTimeout>|undefined, due = 0
+  const load = (data:Replay) => { replay = data; at = next = 0; player.output(() => {}); player.apply(replay.attempt) }
+  const advance = () => {
+    while (next < replay.events.length && replay.events[next][0] === at) player.handle(replay.events[next++][1])
+    player.tick()
+    at++
+  }
+  const answer = (play:() => void) => {
+    try {
+      play()
+      while (at < replay.ticks) advance()
+      return {matches:next === replay.events.length && check === replay.check}
+    } catch (failure) { return {matches:false, error:String((failure as Error)?.message ?? failure)} }
+  }
+  const last = () => keys.length-1
+  // What the player did next while the tick shown stood.
+  const actions = () => replay.events.filter(([tick]) => tick === replay.view[0]+shown).map(([,data]) => data)
+  const report = () => port?.postMessage({tick:shown, ticks:last(), actions:actions()})
+  const period = () => 600/speed
+  const wake = () => {
+    timer = undefined
+    if (!running || paused || shown >= last()) return
+    const now = performance.now()
+    if (now >= due) {
+      player.post(frames[shown++].slice())
+      report()
+      // As in live play, make up for timer jitter but not for a suspended tab.
+      due = now-due > 150 ? now+period() : due+period()
+    }
+    timer = setTimeout(wake,Math.max(1,Math.ceil(due-performance.now())))
+  }
+  const resume = () => {
+    clearTimeout(timer)
+    due = performance.now()+period()
+    wake()
+  }
+  function seek(tick:number) {
+    shown = Math.max(0,Math.min(last(),tick))
+    player.post(keys[shown].slice())
+    report()
+    resume()
+  }
+  return ({data,ports}:{data:any,ports?:readonly MessagePort[]}) => {
+    if (data?.check) self.postMessage(answer(() => load(data.check)))
+    else if (data?.play) {
+      port = ports?.[0]
+      let opening:Uint8Array[] = []
+      const result = answer(() => {
+        load(data.play)
+        while (at < replay.view[0]) advance()
+        opening = player.open()
+        frames = []
+        keys = [player.keyFrame()]
+        player.output(frame => frames.push(frame))
+        while (at < replay.view[1]) { advance(); keys.push(player.keyFrame()) }
+        player.output(() => {})
+      })
+      port?.postMessage(result)
+      if (!result.matches) return
+      opening.forEach(player.post)
+      shown = 0
+      seek(0)
+    } else if (!keys.length) return
+    else if (data === 'start') { running = true; resume() }
+    else if (Number.isInteger(data?.seek)) seek(data.seek)
+    else if (typeof data?.paused === 'boolean') { paused = data.paused; resume() }
+    else if ([0.5,1,2,4,8].includes(data?.speed)) { speed = data.speed; resume() }
+    else if (data?.live === true) {
+      running = false
+      clearTimeout(timer)
+      // The world stands at the end, so play it again up to the tick shown.
+      if (at !== replay.view[0]+shown) {
+        load(replay)
+        while (at < replay.view[0]+shown) advance()
       }
-      self.postMessage({inflated:i === replay.events.length && check === replay.check})
-    }).catch(error => self.postMessage({inflated:false, error:error.message}))
+      player.output(player.post)
+      player.live()
+      port?.postMessage({live:true})
+    }
   }
 }

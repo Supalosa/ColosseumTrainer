@@ -50,10 +50,10 @@ item, and `{withdraw: id, count}`, `{deposit: slot, item, count}` and
 `{paused: true}` stops the clock until `false`. These messages answer on
 a port sent with them: `{listTutorials: true}` returns the lessons, then
 `{completed: id}` for each one passed. `{replayExport: true}` returns the last
-finished wave as `{replay: text}`, or `{error}`. `start` returns a count of the
-messages handled, after each one. To check a replay, send `{verify: text}` to a
-worker opened with the same URL and `&replay`. It answers with `{inflated: true}`
-when every frame matches. Bump `SIM_VERSION` in `simulation/replay.ts` when
+finished wave as `{replay: Replay}`, or `{error}`. `start` returns a count of the
+messages handled, after each one. `simulation/replay-codec.ts` turns a `Replay` into link text and back. The client
+names the trainer and turns each layout in it into text first. A worker opened
+with `&replay` plays one: see `replayHandler` in `simulation/replay.ts`. Bump `SIM_VERSION` in `simulation/replay.ts` when
 the simulation changes.
 
 Run `npm run test:worker` to build and exercise the protocol in Node, without a client.

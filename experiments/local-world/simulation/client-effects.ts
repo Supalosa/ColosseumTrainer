@@ -25,11 +25,38 @@ export const clientEffects:ClientEffects = {
   hitsplat(type,value) { splats.push([type,value]) }
 }
 
+// The records above that change the world for good, so that a viewer can join at any frame. The last one of each counts.
+const LASTING = {0:5,5:9,6:7} as Record<number,number>
+let lasting:Map<string,number[]>|undefined
+/** Keep them from here on. */
+export function keepLasting() { lasting = new Map() }
+function keep(block:number[]) {
+  for (let i=0; i<block.length;) {
+    const kind = block[i]
+    const length = kind === 1 ? 3+(block[i+1]<<8 | block[i+2]) : LASTING[kind] ?? {2:9,3:11,4:11,7:3,8:1}[kind]!
+    const record = block.slice(i,i+length)
+    // A varbit or varp is known by its ID, and a location by its tile.
+    if (kind in LASTING) lasting!.set([kind,...kind === 5 ? record.slice(3,7) : record.slice(1,3)].join(),record)
+    i += length
+  }
+}
+/**
+ * Begin the next frame's effects by telling a client to forget all it showed and where the player stands, as it may have
+ * skipped the frames that led here. Then everything it must know. Pools have their age in ticks.
+ */
+export function joinEffects(at:{x:number,y:number},pools:{location:{x:number,y:number},age:number}[] = []) {
+  data.push(9)
+  words(...tile(at))
+  data.push(...[...lasting!.values()].flat())
+  for (const {location,age} of pools) { data.push(10); words(...tile(location),age) }
+}
+
 export const takeHitsplats = () => splats.splice(0)
 
 /** The block for this frame, ending in its length, or nothing. */
 export function effectsBlock() {
   if (!data.length) return []
   const block = data.splice(0)
+  if (lasting && block[0] !== 9) keep(block)
   return [...block,block.length>>>8,block.length & 255]
 }

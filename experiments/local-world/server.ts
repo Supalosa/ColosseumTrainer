@@ -6,18 +6,20 @@ import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppeara
 import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
 import {readInvocations} from "../../src/content/colosseum/js/invocations"
-import {clientEffects,effectsBlock} from "./simulation/client-effects"
+import {clientEffects,effectsBlock,joinEffects,keepLasting} from "./simulation/client-effects"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
 import {catalog,createItem,editSetup,editsSetup,lessonPotions,potionBits,restoreSetup,setPotions,slots,topUp,usesSetup} from "./simulation/loadouts"
-import {beginAttempt,countTick,exportWave,hashFrame,observePhase,recordMessage,replayHandler} from "./simulation/replay"
-import type {Attempt as ReplayAttempt} from "./simulation/replay-codec"
+import {beginAttempt,countTick,exportReplay,hashFrame,observePhase,recordMessage,replayHandler} from "./simulation/replay"
+import type {Attempt as ReplayAttempt,Replay} from "./simulation/replay-codec"
+import {SolSandPool} from "../../src/content/colosseum/js/entities/SolSandPool"
 import {TUTORIALS} from "../../src/content/colosseum/js/tutorials"
 import type {WaveNumber} from "../../src/content/colosseum/js/WavesRegion"
 import type {Tutorial} from "../../src/content/colosseum/js/tutorials"
 import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
 import {AttackStylesController} from "../../../osrs-sdk/src/sdk/AttackStylesController"
 import {login,update} from "./packets"
+import {DelayedAction} from "../../../osrs-sdk/src/sdk/DelayedAction"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
 import {Pathing} from '../../../osrs-sdk/src/sdk/Pathing'
@@ -37,7 +39,7 @@ declare const self: DedicatedWorkerGlobalScope & {
   walkable(x:number,z:number):boolean
   spawn:[number,number]
   catalog?:ReturnType<typeof catalog>
-  replayWave():Promise<string>
+  replayWave():Replay
 }
 importScripts('arena.js')
 class Arena extends Region {
@@ -64,6 +66,7 @@ let {player} = region.initialiseRegion()
 
 const params = new URLSearchParams(self.location?.search)
 const desktop = params.has('desktop')
+let solarFlare = Number(params.get('solarFlare'))
 
 let waves:ReturnType<typeof createWaveRegion> | undefined
 // Items as they were when the player started from setup. A restart or
@@ -155,6 +158,7 @@ function startClock() {
 
 /** Clear what would carry over from the last attempt and reseed, so the same input gives the same frames. */
 function resetAttempt(seed:number) {
+  DelayedAction.reset()
   resetIndices()
   resetAppearance()
   world.globalTickCounter = 0
@@ -162,12 +166,12 @@ function resetAttempt(seed:number) {
   reseed(seed)
 }
 
-/** What a replay needs to rebuild the fresh player: its seed, setup, tile and session XP. Null if a link cannot hold it. */
+/** What a replay needs to rebuild the fresh player: its seed, setup, tile and session XP. Null if a replay cannot hold it. */
 function describeAttempt(seed:number):ReplayAttempt|null {
   const gear = [...slots.map(slot => itemId(player.equipment[slot])),...player.inventory.map(itemId)]
   const floor = floorItems(waves!).map(item => [itemId(item),item.groundLocation.x,item.groundLocation.y] as [number,number,number])
   if (gear.length !== 39 || [...gear,...floor.map(([id]) => id)].some(id => createItem(id) === undefined)) return null
-  return {seed,...prepared,reset,tile:[previous.x,previous.y],
+  return {seed,wave:prepared.wave,tile:[previous.x,previous.y],state:[prepared.south,prepared.aggressive,reset,sentPoison,solarFlare].map(Number),
     xp:[...experience].map(([skill,xp]) => [skill,Math.round(xp*10)] as [string,number]),gear,floor,potions:potionBits()}
 }
 
@@ -186,9 +190,12 @@ function applyAttempt(a:ReplayAttempt) {
     floor:a.floor.map(([id,x,y]) => Object.assign(fresh(id)!,{groundLocation:{x,y}}))
   }
   setPotions(a.potions)
-  prepareWave(a.wave,a.south,a.aggressive)
+  const [south,aggressive,moved,poison,flare] = a.state
+  prepareWave(a.wave,south === 1,aggressive === 1)
   previous = {x:a.tile[0],y:a.tile[1]}
-  reset = a.reset
+  reset = moved === 1
+  sentPoison = poison
+  solarFlare = flare
   experience.clear()
   for (const [skill,tenths] of a.xp) experience.set(skill,tenths/10)
   resetAttempt(a.seed)
@@ -236,11 +243,11 @@ let started = false
 // Lets a client compare the messages it sent with those handled here.
 let receipts:MessagePort | undefined
 let handled = 0
-self.onmessage = ({data,ports})=>{
+const receive = ({data,ports}:MessageEvent)=>{
   // Every message without a port is a game frame, so answers that are
   // not frames go to the port that came with the request.
   if (data?.replayExport === true) {
-    exportWave(!!resume).then(replay => ports?.[0]?.postMessage({replay}),error => ports?.[0]?.postMessage({error:error.message}))
+    try { ports?.[0]?.postMessage({replay:self.replayWave()}) } catch (error) { ports?.[0]?.postMessage({error:(error as Error).message}) }
     return
   }
   if (data?.listTutorials === true) {
@@ -257,6 +264,7 @@ self.onmessage = ({data,ports})=>{
   else handled++
   receipts?.postMessage(handled)
 }
+self.onmessage = receive
 function handle(data:any) {
   recordMessage(data)
   if(data==='start'){
@@ -302,7 +310,7 @@ function handle(data:any) {
     // already checked it; an invalid one starts the selected wave instead.
     const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)
     // A Start without its own invocations uses the worker URL's Solar Flare tier.
-    if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
+    if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:solarFlare}))
     // The NPCs a Start wants on the south spawns, by type.
     if (!data.setup) waves.southSpawns = Array.isArray(data.southSpawns) ? data.southSpawns : []
     if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed,data.entrance === true,data.withoutAttacks)) reset = true
@@ -327,11 +335,13 @@ if (self.session) self.session.snapshot = () => ({
   x:previous.x,y:previous.y,wave:waves!.getSelectedWave(),xp:[...experience]
 })
 let sentPoison = 0
+const post = (body:Uint8Array) => self.postMessage(body,[body.buffer])
+let output = post
 const send = (body:Uint8Array) => {
   hashFrame(body)
-  self.postMessage(body,[body.buffer])
+  output(body)
 }
-if (!resume) send(login(previous.x,previous.y))
+if (!resume && !params.has('replay')) send(login(previous.x,previous.y))
 if (!resume && waves) startAttempt(null,currentSeed()) // a seed in the worker URL applies here
 function tick() {
   countTick()
@@ -358,16 +368,7 @@ function tick() {
     reset = true // entering the inner arena is a teleport
   // A new player starts without the last one's poison, venom or immunity.
   if (player.poison.value !== sentPoison) clientEffects.varp(102,sentPoison = player.poison.value)
-  const melee = player.prayerController.prayers.find(p=>p instanceof ProtectMelee)
-  const body = update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
-    player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)
-  if (desktop) {
-    const npcs = waves && waves.phase !== 'dead' ? [...waves.mobs,...waves.newMobs] : []
-    send(withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player),
-      runner?.card ? tutorialBlock(runner.card,held) : [],effectsBlock()))
-    reset = false
-  } else send(body)
-  previous = {...player.location}
+  send(frame(ate,held))
   observePhase(waves?.phase)
   // Tell the client's library once per attempt that the player passed.
   if (playing && runner?.card?.end === 'pass') {
@@ -375,8 +376,51 @@ function tick() {
     playing = null
   }
 }
-self.replayWave = () => exportWave(!!resume)
+/** The world as it stands. */
+function frame(ate=false,held=false) {
+  const melee = player.prayerController.prayers.find(p=>p instanceof ProtectMelee)
+  const body = update(player.location.x-previous.x,previous.y-player.location.y,player.currentStats.hitpoint,
+    player.currentStats.prayer,melee.isActive,player.inventory.map(itemId),reset)
+  if (desktop) {
+    const npcs = waves && waves.phase !== 'dead' ? [...waves.mobs,...waves.newMobs] : []
+    const out = withNpcs(desktopTick(body,player,ate,reset),player,npcs,waves?.getSelectedWave() ?? 0,waves?.phase ?? 'waiting',waves?.getWaveTick() ?? 0,groundItems(player),
+      runner?.card ? tutorialBlock(runner.card,held) : [],effectsBlock())
+    reset = false
+    previous = {...player.location}
+    return out
+  }
+  previous = {...player.location}
+  return body
+}
+/** A frame of the world as it stands, for a client that did not get the one before. The attempt's own frames do not notice. */
+function aside(teleports:boolean) {
+  // The attempt's own first frame may still have to move the player from here.
+  const moved = reset, from = previous
+  previous = {...player.location}
+  reset = teleports
+  resetAppearance()
+  const body = frame()
+  // An attempt's first frame sends everything again.
+  reset = moved
+  if (reset) resetAppearance()
+  previous = from
+  return body
+}
+self.replayWave = () => {
+  if (resume) throw Error('This session was restored after a reload, so its waves cannot be shared')
+  return exportReplay()
+}
 if (params.has('replay')) {
-  self.onmessage = replayHandler(handle,tick,applyAttempt)
+  output = () => {}
+  self.onmessage = replayHandler({handle,tick,post,
+    apply(a) { keepLasting(); applyAttempt(a) },
+    output(to) { output = to },
+    // The client reads the opening frame before it can take any change to the world.
+    open:() => [login(previous.x,previous.y),aside(false)],
+    keyFrame() {
+      joinEffects(previous,waves!.entities.filter((e):e is SolSandPool => e.constructor === SolSandPool))
+      return aside(true)
+    },
+    live() { self.onmessage = receive; if (!started) startClock(); started = true }})
 }
 tick()

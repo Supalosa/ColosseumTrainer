@@ -22,7 +22,6 @@ import {login,update} from "./packets"
 import {DelayedAction} from "../../../osrs-sdk/src/sdk/DelayedAction"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
-import {Pathing} from '../../../osrs-sdk/src/sdk/Pathing'
 import {World} from '../../../osrs-sdk/src/sdk/World'
 import {Region} from '../../../osrs-sdk/src/sdk/Region'
 import {Player} from '../../../osrs-sdk/src/sdk/Player'
@@ -35,7 +34,6 @@ import {ProtectMelee} from '../../../osrs-sdk/src/content/prayers/ProtectMelee'
 type Snapshot = {x:number,y:number,wave:number,xp:[string,number][]}
 declare const self: DedicatedWorkerGlobalScope & {
   session?: {resume?:Snapshot, snapshot?:()=>Snapshot}
-  pillar(x:number,z:number):boolean
   walkable(x:number,z:number):boolean
   spawn:[number,number]
   catalog?:ReturnType<typeof catalog>
@@ -224,18 +222,7 @@ function beginTutorial(tutorial:Tutorial) {
 }
 
 function walk(x:number,z:number,invertRun:boolean) {
-  if (self.walkable(x,z)) return player.moveTo(x+24,z+24,invertRun)
-  if (!Number.isInteger(x) || !Number.isInteger(z) || !self.pillar(x,z)) return
-  // Resolve blocked clicks by distance to the requested tile, then shortest
-  // route. A 3x3 pillar always has a free edge within two tiles.
-  for (const radius of [1,2]) {
-    const candidates = [[radius,0],[-radius,0],[0,radius],[0,-radius]]
-      .filter(([dx,dz]) => self.walkable(x+dx,z+dz))
-      .map(([dx,dz]) => ({x:x+dx+24,y:z+dz+24}))
-    if (!candidates.length) continue
-    const {destination} = Pathing.constructPaths(player.region,player.location,candidates)
-    if (destination) return player.moveTo(destination.x,destination.y,invertRun)
-  }
+  if (Number.isInteger(x) && Number.isInteger(z)) player.moveTo(x+24,z+24,invertRun)
 }
 
 if (params.has('catalog')) self.catalog = catalog()

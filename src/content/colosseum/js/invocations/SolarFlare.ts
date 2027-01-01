@@ -27,7 +27,7 @@ export class SolarFlare extends Invocation {
   private isWaveOver() {
     const { mobs, newMobs } = this.region;
     return mobs.some((mob) => mob instanceof SolHeredit && mob.currentStats.hitpoint <= 0)
-      || (newMobs.length === 0 && mobs.every((mob) => mob.dying === 0));
+      || (!this.region.awaitingSpawns && newMobs.length === 0 && mobs.every((mob) => mob.dying === 0));
   }
 
   private spawn(flares: typeof PILLAR_FLARES | typeof SOL_FLARES) {

@@ -17,7 +17,10 @@ A Start message (`{wave}`) can carry `preconstructed`, a
 `PreconstructedWave` with fixed NPCs, player tile and countdown, to spawn
 those instead of the wave's lineup. An invalid one starts the selected wave.
 Without `reinforcements`, a countdown wave gets those of the wave whose
-opening lineup it matches, and others get none.
+opening lineup it matches, and others get none. An NPC with a `spawnTick` joins that
+many ticks after the first ones, and the wave is not cleared before it has. With
+`randomReinforcements` those come in at the gate away from the player instead of on their own
+tiles. `manticoreFirst` (`r` or `m`) sets what manticores without an `attackPattern` throw first.
 
 In a Start for Wave 12, `withoutAttacks` lists the Sol Heredit attacks to leave out: `spear`,
 `shield`, `triple`, `grapple` and `phases`. With both autos out, he uses the others in any

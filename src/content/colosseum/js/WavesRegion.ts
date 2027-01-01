@@ -62,7 +62,8 @@ export type ImportedReinforcements = PreconstructedReinforcements;
  * with a different lineup. A jaguar or minotaur means reinforcements have
  * already arrived, and a lineup missing an NPC matches no wave.
  */
-export function waveForPreconstructed(npcs: PreconstructedNpc[]): WaveNumber | null {
+export function waveForPreconstructed(all: PreconstructedNpc[]): WaveNumber | null {
+  const npcs = all.filter((npc) => !npc.spawnTick);
   if (npcs.some((npc) => npc.type === "jaguar-warrior" || npc.type === "minotaur")) return null;
   const count = (type: PreconstructedNpc["type"]) => npcs.filter((npc) => npc.type === type).length;
   for (const [wave, composition] of Object.entries(WAVE_COMPOSITIONS)) {
@@ -213,6 +214,8 @@ export class WavesRegion extends ColosseumRegion {
   private preconstructedWave: PreconstructedWave | null = null;
   private importedReinforcements: ImportedReinforcements = "none";
   private keyedMobs = new Map<string, Mob>();
+  /** A preconstructed wave's NPCs that have yet to join. */
+  private scheduledNpcs: PreconstructedNpc[] = [];
   /** The invocations active in this wave. */
   invocations: Invocation[] = [];
   /** Up to two of the wave's NPCs to put on the south spawns, by type. The others then avoid both. */
@@ -303,6 +306,7 @@ export class WavesRegion extends ColosseumRegion {
     this.fremennikWarbandPool = null;
     this.reinforcementTicks = 0;
     this.reinforcementsSpawned = false;
+    this.scheduledNpcs = [];
     this.waveTick = 0;
     this.pendingMobs = [];
     const reset = super.reset(false);
@@ -370,6 +374,11 @@ export class WavesRegion extends ColosseumRegion {
     // Only a wave-start layout matches a wave. A mid-fight snapshot gets none unless chosen.
     this.importedReinforcements = !wave ? "none"
       : wave.reinforcements ?? (wave.countdown ? reinforcementsForWave(waveForPreconstructed(wave.npcs)) : "none");
+  }
+
+  /** Whether the running wave still has NPCs to come at ticks it set for them. */
+  get awaitingSpawns() {
+    return this.wavePhase === "active" && this.scheduledNpcs.length > 0;
   }
 
   /** The living NPC a preconstructed wave gave this key. */
@@ -451,6 +460,7 @@ export class WavesRegion extends ColosseumRegion {
         if (this.reinforcementTicks <= 0) this.spawnReinforcements();
       }
       this.waveTick++;
+      this.spawnScheduledNpcs();
       this.notifyWaveStateChanged();
       return;
     }
@@ -581,8 +591,20 @@ export class WavesRegion extends ColosseumRegion {
         return;
     }
 
+    this.placeReinforcements(reinforcements);
     const player = this.players[0];
-    const eligibilityPlayerLocation = this.spawnEligibilityPlayerLocation ?? player.location;
+    const aggressive = colosseumSettings.getSnapshot().npcsAggressive;
+    reinforcements.forEach((mob) => {
+      if (aggressive) mob.setAggro(player);
+      this.addMob(mob);
+      this.playArrival(mob);
+    });
+    this.reinforcementsSpawned = true;
+  }
+
+  /** Put reinforcements at the gate away from the player, in random columns. */
+  private placeReinforcements(reinforcements: Mob[]) {
+    const eligibilityPlayerLocation = this.spawnEligibilityPlayerLocation ?? this.players[0].location;
     const y = eligibilityPlayerLocation.y <= 26 ? NORTH_REINFORCEMENT_Y : SOUTH_REINFORCEMENT_Y;
     const freeSpawns = shuffle(REINFORCEMENT_COLUMNS.map((x) => ({ x, y })))
       .filter((spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, SPAWN_EXCLUSION_DISTANCE));
@@ -593,15 +615,30 @@ export class WavesRegion extends ColosseumRegion {
         ?? (mob instanceof SerpentShaman ? ARENA_CENTRE : { x: REINFORCEMENT_COLUMNS[0], y }));
     });
     this.spawnEligibilityPlayerLocation = null;
-    const aggressive = colosseumSettings.getSnapshot().npcsAggressive;
-    reinforcements.forEach((mob) => {
-      if (aggressive) mob.setAggro(player);
+  }
+
+  private playArrival(mob: Mob) {
+    if (mob instanceof Minotaur) mob.playAnimation(MinotaurAnimations.Spawn);
+    if (mob instanceof JaguarWarrior) mob.playAnimation(JaguarWarriorAnimations.Spawn);
+    if (mob instanceof SerpentShaman) mob.playAnimation(SerpentShamanAnimations.Spawn);
+  }
+
+  /** Bring in a preconstructed wave's NPCs due this tick, as reinforcements join but on their own tiles unless it says otherwise. */
+  private spawnScheduledNpcs() {
+    const due = this.scheduledNpcs.filter((npc) => npc.spawnTick! <= this.waveTick);
+    this.scheduledNpcs = this.scheduledNpcs.filter((npc) => !due.includes(npc));
+    const random = this.preconstructedWave?.randomReinforcements;
+    // Shamans pick and act last, as in a wave's own reinforcements.
+    if (random) due.sort((first, second) => Number(first.type === "serpent-shaman") - Number(second.type === "serpent-shaman"));
+    const mobs = due.map((npc) => this.createPreconstructedMob(npc, true));
+    if (random && mobs.length) this.placeReinforcements(mobs);
+    if (random && this.scheduledNpcs.some((npc) => npc.spawnTick === this.waveTick + 1))
+      this.spawnEligibilityPlayerLocation = { ...this.players[0].location };
+    mobs.forEach((mob) => {
+      if (!this.preconstructedWave?.passive) mob.setAggro(this.players[0]);
       this.addMob(mob);
-      if (mob instanceof Minotaur) mob.playAnimation(MinotaurAnimations.Spawn);
-      if (mob instanceof JaguarWarrior) mob.playAnimation(JaguarWarriorAnimations.Spawn);
-      if (mob instanceof SerpentShaman) mob.playAnimation(SerpentShamanAnimations.Spawn);
+      this.playArrival(mob);
     });
-    this.reinforcementsSpawned = true;
   }
 
   /** The warband's archer spawns here and the others around it. */
@@ -634,7 +671,8 @@ export class WavesRegion extends ColosseumRegion {
 
   private spawnPreconstructedWave(player: Player, wave: PreconstructedWave) {
     this.keyedMobs.clear();
-    const waveMobs = wave.npcs.map((npc) => this.createPreconstructedMob(npc, wave.countdown));
+    this.scheduledNpcs = wave.npcs.filter((npc) => npc.spawnTick);
+    const waveMobs = wave.npcs.filter((npc) => !npc.spawnTick).map((npc) => this.createPreconstructedMob(npc, wave.countdown));
     waveMobs.forEach((mob) => {
       if (!wave.passive) mob.setAggro(player);
       this.addMob(mob);
@@ -659,7 +697,13 @@ export class WavesRegion extends ColosseumRegion {
       case "shockwave-colossus": mob = fromWaveStart ? new WaveShockwaveColossus(this, location, options) : new ShockwaveColossus(this, location, options); break;
       default: throw new Error(`Unknown preconstructed NPC: ${npc.type}`);
     }
-    if (mob instanceof Manticore && npc.attackPattern) mob.setAttackPattern(npc.attackPattern);
+    const first = this.preconstructedWave?.manticoreFirst;
+    if (mob instanceof Manticore && first && (npc.attackPattern ?? "u") === "u") {
+      // Only the order is known in advance. It charges when it otherwise would.
+      const delay = mob.attackDelay;
+      mob.setAttackPattern("u" + first);
+      mob.attackDelay = delay;
+    } else if (mob instanceof Manticore && npc.attackPattern) mob.setAttackPattern(npc.attackPattern);
     if (npc.hp !== undefined) mob.currentStats.hitpoint = npc.hp;
     if (npc.key !== undefined) this.keyedMobs.set(npc.key, mob);
     return mob;

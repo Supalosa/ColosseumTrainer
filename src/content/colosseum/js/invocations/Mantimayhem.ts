@@ -8,6 +8,10 @@ export class Mantimayhem extends Invocation {
   private venomDelay = 0;
 
   override waveStarted() {
+    this.loadManticores();
+  }
+
+  private loadManticores() {
     for (const mob of [...this.region.mobs, ...this.region.newMobs])
       if (mob instanceof Manticore) mob.projectilesPerOrb = 2;
   }
@@ -19,6 +23,8 @@ export class Mantimayhem extends Invocation {
   }
 
   override tick() {
+    // One can join partway through a preconstructed wave.
+    this.loadManticores();
     const player = this.player;
     if (!player || player.isDying()) return;
     if (this.venomDelay && --this.venomDelay === 0) {

@@ -157,6 +157,65 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   joins({countdown:false,reinforcements:'jaguar'},[66,[12810]])
 }
 
+// NPCs with a tick of their own join then, on their own tiles. The wave lasts until they have, even with nobody left.
+{
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  const start = npcs => world.send({wave:10,preconstructed:{player:{x:17,y:24},countdown:false,reinforcements:'none',npcs}})
+  start([{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:7},{type:'jaguar-warrior',x:38,y:13,attackPattern:null,spawnTick:3}])
+  const arrivals = []
+  let frame = world.step()
+  for (let i=0; i<12; i++) {
+    frame = world.step()
+    assert.equal(frame.phase,2)
+    for (const {id,x,y} of frame.mobs) if (!arrivals.some(([other]) => other === id)) arrivals.push([id,frame.ticks,x-1798,3132-y])
+  }
+  assert.deepEqual(arrivals,[[12810,3,38,13],[12812,7,30,30]])
+  // A tick that is no count of ticks makes the layout invalid, which starts the selected wave.
+  for (const spawnTick of [-1,1.5,1001,'3']) {
+    world.step({wave:1,setup:true})
+    world.send({wave:1,preconstructed:{player:null,countdown:false,npcs:[{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick}]}})
+    do frame = world.step(); while (!frame.mobs.length)
+    assert(frame.mobs.some(({id}) => id === 12811),String(spawnTick))
+  }
+}
+
+// Random reinforcements come in at the gate away from the player, in columns that differ between runs.
+{
+  const gates = player => {
+    const seen = []
+    for (let run=0; run<12; run++) {
+      const world = require('./worker-harness.cjs')('?desktop&waves&seed='+run)
+      world.send({wave:10,preconstructed:{player,countdown:false,reinforcements:'none',randomReinforcements:true,npcs:[
+        {type:'serpent-shaman',x:30,y:30,attackPattern:null,spawnTick:2},{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:2}]}})
+      let frame = world.step()
+      while (!frame.mobs.length) frame = world.step()
+      assert.equal(frame.ticks,2)
+      assert.deepEqual(frame.mobs.map(({id}) => id),[12812,12811])
+      seen.push(frame.mobs.map(({x,y}) => [x-1798,3132-y]))
+    }
+    const tiles = seen.flat()
+    assert(seen.every(([a,b]) => a[0] !== b[0]))
+    assert.deepEqual([...new Set(tiles.map(([x]) => x))].sort(),[25,26,27])
+    return [...new Set(tiles.map(([,y]) => y))]
+  }
+  assert.deepEqual(gates({x:17,y:26}),[12])
+  assert.deepEqual(gates({x:17,y:27}),[40])
+}
+
+// The first style set for a wave is every manticore's, and they charge no later for it.
+for (const [first,roll,orb] of [['r',0.999,2683],['m',0,2681],[undefined,0.999,2681]]) {
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.math.random = () => roll
+  world.send({prayer:21})
+  world.send({wave:10,preconstructed:{player:null,countdown:true,reinforcements:'none',manticoreFirst:first,npcs:[
+    {type:'manticore',x:27,y:18,attackPattern:null},{type:'manticore',x:23,y:23,attackPattern:'u'}]}})
+  let frame = world.step(), ticks = 0
+  while (!frame.mobs.length) frame = world.step()
+  const lit = () => frame.mobs.filter(({id}) => id === 12818).map(({orbs}) => orbs.filter(id => id > 0))
+  while (lit().some(orbs => !orbs.length) && ticks < 30) { ticks++; frame = world.step() }
+  assert.deepEqual([ticks,lit()],[8,[[orb],[orb]]],String(first))
+}
+
 // Thrust through two Fremenniks with the third just off the line.
 {
   const world = require('./worker-harness.cjs')('?desktop&waves')

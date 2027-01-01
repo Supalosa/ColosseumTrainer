@@ -202,6 +202,16 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   assert.deepEqual(gates({x:17,y:27}),[40])
 }
 
+// A countdown wave has the Fremennik warband, and Quartet's fourth member with it, unless it says otherwise.
+for (const [fremenniks,expected] of [[undefined,5],[true,5],[false,1]]) {
+  const world = require('./worker-harness.cjs')('?desktop&waves')
+  world.send({wave:10,invocations:{quartet:1},preconstructed:{player:null,countdown:true,reinforcements:'none',fremenniks,npcs:[{type:'manticore',x:27,y:18,attackPattern:null}]}})
+  let frame = world.step()
+  while (!frame.mobs.length) frame = world.step()
+  assert.equal(frame.mobs.length,expected,String(fremenniks))
+  assert(frame.mobs.some(({id}) => id === 12818))
+}
+
 // The first style set for a wave is every manticore's, and they charge no later for it.
 for (const [first,roll,orb] of [['r',0.999,2683],['m',0,2681],[undefined,0.999,2681]]) {
   const world = require('./worker-harness.cjs')('?desktop&waves')

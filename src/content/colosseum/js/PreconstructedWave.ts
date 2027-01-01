@@ -10,6 +10,8 @@ export type PreconstructedWave = {
   player: { x: number; y: number } | null;
   /** Spawn after the five-tick wave-start countdown, with the Fremennik warband, instead of instantly. */
   countdown: boolean;
+  /** False leaves the Fremennik warband out of a countdown wave. */
+  fremenniks?: boolean;
   /** The NPCs leave the player alone. */
   passive?: boolean;
   /** Who joins after the usual delay. Without it, a countdown wave gets those of the wave it opens, and others none. */
@@ -58,7 +60,7 @@ const point = (value: unknown): value is { x: number; y: number } =>
 /** Check a wave that arrived as untrusted data, such as a worker message. */
 export function readPreconstructedWave(value: unknown): PreconstructedWave | null {
   if (typeof value !== "object" || value === null) return null;
-  const { npcs, player, countdown, reinforcements, manticoreFirst, randomReinforcements = false } = value as Record<string, unknown>;
+  const { npcs, player, countdown, reinforcements, manticoreFirst, randomReinforcements = false, fremenniks = true } = value as Record<string, unknown>;
   if (!Array.isArray(npcs) || npcs.length === 0 || npcs.length > MAX_NPCS) return null;
   const start = point(player) ? { x: player.x, y: player.y } : null;
   if (player !== null && !start) return null;
@@ -66,7 +68,7 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
   if (reinforcements !== undefined && !PRECONSTRUCTED_REINFORCEMENTS.includes(reinforcements as PreconstructedReinforcements))
     return null;
   if (manticoreFirst !== undefined && manticoreFirst !== "r" && manticoreFirst !== "m") return null;
-  if (typeof randomReinforcements !== "boolean") return null;
+  if (typeof randomReinforcements !== "boolean" || typeof fremenniks !== "boolean") return null;
   const result: PreconstructedNpc[] = [];
   for (const npc of npcs) {
     if (!point(npc)) return null;
@@ -83,5 +85,6 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
   if (reinforcements !== undefined) wave.reinforcements = reinforcements as PreconstructedReinforcements;
   if (manticoreFirst) wave.manticoreFirst = manticoreFirst;
   if (randomReinforcements) wave.randomReinforcements = true;
+  if (!fremenniks) wave.fremenniks = false;
   return wave;
 }

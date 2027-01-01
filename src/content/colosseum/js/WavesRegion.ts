@@ -681,7 +681,7 @@ export class WavesRegion extends ColosseumRegion {
     const spawnImportedReinforcements = this.importedReinforcements !== "none";
     this.reinforcementsSpawned = !spawnImportedReinforcements;
     this.reinforcementTicks = spawnImportedReinforcements ? REINFORCEMENT_DELAY_TICKS : 0;
-    if (wave.countdown) this.spawnFremennikWarband(player, true);
+    if (wave.countdown && wave.fremenniks !== false) this.spawnFremennikWarband(player, true);
   }
 
   private createPreconstructedMob(npc: PreconstructedNpc, fromWaveStart: boolean): Mob {

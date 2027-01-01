@@ -80,7 +80,7 @@ export type Player = {
 
 /**
  * The messages of a worker opened with ?replay, which takes no input until it is live.
- *   {check: Replay} plays it all at once and answers {matches}, or {matches: false, error}.
+ *   {check: Replay} plays it all at once and answers {matches, sim}, and error if it failed. sim is this worker's SIM_VERSION.
  *   {play: Replay}, with a port, does so too, answers on the port, and if it matches opens the fight where the viewer
  *     starts. 'start' runs it. The port gets {tick, ticks, actions} after each tick shown, counted from the viewer's
  *     start, with the messages the player sent before the next one.
@@ -102,8 +102,8 @@ export function replayHandler(player:Player) {
     try {
       play()
       while (at < replay.ticks) advance()
-      return {matches:next === replay.events.length && check === replay.check}
-    } catch (failure) { return {matches:false, error:String((failure as Error)?.message ?? failure)} }
+      return {matches:next === replay.events.length && check === replay.check, sim:SIM_VERSION}
+    } catch (failure) { return {matches:false, sim:SIM_VERSION, error:String((failure as Error)?.message ?? failure)} }
   }
   const last = () => keys.length-1
   // What the player did next while the tick shown stood.

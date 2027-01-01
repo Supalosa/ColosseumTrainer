@@ -25,7 +25,9 @@ import {
   SerpentShamanAnimations,
   ShockwaveColossus,
 } from "./mobs";
+import { PHASE_TRANSITION_POINTS, SolHeredit } from "./mobs/SolHeredit";
 import { withWaveSpawnPathing } from "./mobs/WaveSpawnPathing";
+import { Quartet } from "./invocations/Quartet";
 import { INVOCATIONS, type Invocation, type InvocationName, type InvocationTiers } from "./invocations";
 import { decodeLosWaveUrl, losWaveToPreconstructed } from "./LosWaveUrl";
 import type { PreconstructedNpc, PreconstructedReinforcements, PreconstructedWave } from "./PreconstructedWave";
@@ -333,6 +335,15 @@ export class WavesRegion extends ColosseumRegion {
     this.entrance = false;
   }
 
+  /** Practise Sol Heredit from the start of one of his phases, counted from 0. */
+  skipToSolPhase(phase: number) {
+    const sol = [...this.mobs, ...this.newMobs].find((mob) => mob instanceof SolHeredit) as SolHeredit | undefined;
+    if (!sol || sol.isDying() || !PHASE_TRANSITION_POINTS[phase]) return;
+    if (!sol.skipToPhase(phase)) return;
+    this.clientEffects.clearSolPools();
+    this.invocations.forEach((invocation) => invocation.enemyReset(sol));
+  }
+
   readonly isPreconstructedWave = () => this.preconstructedWave !== null;
 
   readonly subscribeWaveState = (listener: () => void) => {
@@ -593,21 +604,28 @@ export class WavesRegion extends ColosseumRegion {
     this.reinforcementsSpawned = true;
   }
 
+  /** The warband's archer spawns here and the others around it. */
+  randomArcherSpawn() {
+    return {
+      x: FREMENNIK_ARCHER_SPAWN_TOP_LEFT.x + Math.floor(Random.get() * FREMENNIK_ARCHER_SPAWN_SIZE),
+      y: FREMENNIK_ARCHER_SPAWN_TOP_LEFT.y + Math.floor(Random.get() * FREMENNIK_ARCHER_SPAWN_SIZE),
+    };
+  }
+
   private spawnFremennikWarband(player: Player, aggressive: boolean) {
     const pool = this.fremennikWarbandPool;
     if (!pool) return;
 
-    const archerLocation = {
-      x: FREMENNIK_ARCHER_SPAWN_TOP_LEFT.x + Math.floor(Random.get() * FREMENNIK_ARCHER_SPAWN_SIZE),
-      y: FREMENNIK_ARCHER_SPAWN_TOP_LEFT.y + Math.floor(Random.get() * FREMENNIK_ARCHER_SPAWN_SIZE),
-    };
+    const archerLocation = this.randomArcherSpawn();
     pool.archer.setLocation(archerLocation);
     pool.seer.setLocation({ x: archerLocation.x + 2, y: archerLocation.y });
     pool.berserker.setLocation({ x: archerLocation.x + 1, y: archerLocation.y - 1 });
 
+    const quartet = this.invocations.find((invocation) => invocation instanceof Quartet) as Quartet | undefined;
+    const extra = quartet ? [quartet.createMember(archerLocation)] : [];
     // This is also their observed server-index order. Their attack phases are
     // independently fixed at spawn +3, +4 and +5 ticks.
-    [pool.berserker, pool.archer, pool.seer].forEach((mob) => {
+    [pool.berserker, pool.archer, ...extra, pool.seer].forEach((mob) => {
       if (aggressive) mob.setAggro(player);
       this.addMob(mob);
       mob.playAnimation(FremennikWarbandAnimations.Spawn);

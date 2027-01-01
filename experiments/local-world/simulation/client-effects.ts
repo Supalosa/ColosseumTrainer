@@ -20,6 +20,7 @@ export const clientEffects:ClientEffects = {
   location(id,at,rotation) { data.push(5); words(id,...tile(at),rotation) },
   varp(id,value) { data.push(6); words(id,value>>>16,value) },
   entrance(ticks) { data.push(7); words(ticks) },
+  clearSolPools() { data.push(8) },
   // The player update carries these with the damage.
   hitsplat(type,value) { splats.push([type,value]) }
 }

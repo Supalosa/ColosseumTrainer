@@ -4,7 +4,8 @@ import type { Mob } from "osrs-sdk";
 import { HealingTotem } from "../mobs/HealingTotem";
 import { Invocation } from "./Invocation";
 
-// Traced: the only totem arrived on the tick a hit took Sol Heredit from 781 to 727 of 1500 Hitpoints.
+// Logged: all 33 totems arrived on the tick a hit took Sol Heredit to 750 of 1500 Hitpoints or less, one of
+// them at exactly 750, before he called his phase.
 // That every other enemy also brings one totem at half health is assumed.
 const SPAWN_HEALTH = 0.5;
 // Old School RuneScape Wiki: a destroyed totem returns after two minutes.
@@ -12,7 +13,7 @@ const RETURN_TICKS = 200;
 // Traced: the graphic on the totem's tile as it arrived. No sound came with it.
 const SMOKE = 86;
 
-/** The tiles around an NPC. Traced: Sol's totem took the south-west corner, which comes first. */
+/** The tiles around an NPC. Logged: all 33 of Sol's totems took the south-west corner, which comes first. */
 function tilesAround({ location: { x, y }, size }: Mob) {
   const tiles: { x: number; y: number }[] = [];
   for (let i = 0; i <= size; i++) {
@@ -26,6 +27,17 @@ function tilesAround({ location: { x, y }, size }: Mob) {
 export class Totemic extends Invocation {
   /** The wave tick from which an enemy can get a totem, or Infinity while it has one. */
   private readonly nextTotem = new Map<Mob, number>();
+
+  /** Its totem goes, and the next one comes at half health without the wait. */
+  override enemyReset(enemy: Mob) {
+    this.nextTotem.delete(enemy);
+    for (const mob of [...this.region.mobs, ...this.region.newMobs]) {
+      if (!(mob instanceof HealingTotem) || mob.enemy !== enemy) continue;
+      mob.currentStats.hitpoint = 0; // cancels a heal in flight
+      this.region.clearAggroFor(mob);
+      this.region.removeMob(mob);
+    }
+  }
 
   override tick() {
     const now = this.region.getWaveTick();

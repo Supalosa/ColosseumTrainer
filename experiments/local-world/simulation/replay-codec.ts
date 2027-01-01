@@ -102,6 +102,7 @@ const OPS:Op[] = [
   /*21*/ [m => only(m,'loadout','potions') && [m.loadout,m.potions].every(list => Array.isArray(list) && list.length < 256 && list.every(int)) &&
             (w => { for (const list of [m.loadout,m.potions]) { w.u8(list.length); for (const v of list) w.uv(v) } }),
           r => ({loadout:Array.from({length:r.u8()}, () => r.uv()), potions:Array.from({length:r.u8()}, () => r.uv())})],
+  /*22*/ [m => only(m,'solPhase') && byte(m.solPhase) && (w => w.u8(m.solPhase)), r => ({solPhase:r.u8()})],
 ]
 
 // The worker reads south===true, aggressive!==false and a truthy setup, and
@@ -199,7 +200,7 @@ export function decodeBody(buf:Uint8Array):Replay {
   const floor = Array.from({length:floorCount}, () => [r.uv(), r.sv(), r.sv()] as [number,number,number])
   const attempt:Attempt = {seed, wave:flags & 15, south:!!(flags & 16), aggressive:!!(flags & 32), reset:!!(flags & 64), tile, xp, gear, floor, potions}
   const ticks = r.uv(), check = r.u32(), view:[number,number] = [r.uv(), r.uv()]
-  if (attempt.wave < 1 || attempt.wave > 12 || solarFlare > 2 || ticks > MAX_TICKS || view[0] > view[1] || view[1] > ticks)
+  if (attempt.wave < 1 || attempt.wave > 12 || solarFlare > 3 || ticks > MAX_TICKS || view[0] > view[1] || view[1] > ticks)
     throw new ReplayError('The replay link is damaged')
   const events:[number,any][] = []
   let t = 0

@@ -746,6 +746,38 @@ assert.equal(step({wave:12,setup:true}).phase,0)
   assert.deepEqual([crystal.at(-1).x,crystal.at(-1).y],[crystal[volley].x,crystal[volley].y])
 }
 
+// A phase skip reaches the client as his Hitpoints and crystals. Going back also clears his pools.
+{
+  step({wave:12,setup:true})
+  step({wave:12})
+  for (let i=0; i<5; i++) step()
+  const sol = frame => [frame.mobs.find(m=>m.id===12821).hp,frame.mobs.filter(m=>m.id===12824).length,
+    frame.effects.some(([kind])=>kind==='clearSolPools')]
+  assert.deepEqual(sol(step({solPhase:3})),[749,2,false])
+  let frame = step()
+  for (let i=0; i<20 && frame.message!=="You can't win!"; i++) frame = step()
+  assert.deepEqual([frame.message,...sol(frame)],["You can't win!",749,3,false])
+  assert.deepEqual(sol(step({solPhase:0})).filter((_,i)=>i!==1),[1500,true])
+  assert.deepEqual(sol(step({solPhase:6})),[1500,0,false])
+  step({wave:12,setup:true})
+}
+
+// A Start can leave out some of his attacks. The next one without the field has them all again.
+{
+  const attacks = withoutAttacks => {
+    step({wave:12,setup:true})
+    step({wave:12,withoutAttacks})
+    const played = []
+    for (let i=0; i<22; i++) played.push(...step().mobs.filter(m=>m.id===12821 && m.animation>=0).map(m=>m.animation))
+    return [...new Set(played)]
+  }
+  const landing = 10877, spear = 10883, grapple = 10884
+  assert.deepEqual(attacks(['spear','shield','triple','phases']),[landing,grapple])
+  assert.deepEqual(attacks(['spear','shield','triple','grapple','phases']),[landing])
+  assert.equal(attacks()[1],spear)
+  step({wave:12,setup:true})
+}
+
 // His recorded entrance adds six ticks. He stands up at -6 and is gone at -2, when the player
 // moves to the start tile. Clicks do nothing from -4 until he has landed.
 {

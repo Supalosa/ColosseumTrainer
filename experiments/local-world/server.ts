@@ -305,13 +305,14 @@ function handle(data:any) {
     if (!data.setup) waves.setInvocations(readInvocations(data.invocations ?? {solarflare:Number(params.get('solarFlare'))}))
     // The NPCs a Start wants on the south spawns, by type.
     if (!data.setup) waves.southSpawns = Array.isArray(data.southSpawns) ? data.southSpawns : []
-    if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed,data.entrance === true)) reset = true
+    if (!data.setup && waves.start(data.wave,south,aggressive,preconstructed,data.entrance === true,data.withoutAttacks)) reset = true
     return
   }
   if (data.skipEntrance === true) return waves?.skipEntrance()
   // A cleared arena stays live for switches, prayers and movement.
   if (waves && (waves.phase === 'dead' || player.isDying())) return
-  if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
+  if (waves && Number.isInteger(data.solPhase)) waves.skipToSolPhase(data.solPhase)
+  else if (waves && Number.isInteger(data.attack)) attack(player,data.attack)
   else if(data.target){
     walk(data.target[0],data.target[1],data.invertRun === true)
   } else if(data==='hit') player.currentStats.hitpoint = Math.max(1,player.currentStats.hitpoint-12)

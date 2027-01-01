@@ -134,6 +134,9 @@ export const PHASE_TRANSITION_POINTS: [number, string][] = [
   [150, "LET'S END THIS!"],
 ];
 
+/** Hitpoints that start a phase. He has to fall below its point: at exactly 750 he kept fighting (7 logged attacks). */
+export const phaseHitpoints = (phase: number) => PHASE_TRANSITION_POINTS[phase][0] - (phase ? 1 : 0);
+
 const GRAPPLE_SLOTS: { [slot in EquipmentTypes]?: string } = {
   [EquipmentTypes.CHEST]: "<col=ff0000>I'LL CRUSH YOUR <col=ffffff>BODY<col=ff0000>!",
   [EquipmentTypes.BACK]: "<col=ff0000>I'LL BREAK YOUR <col=ffffff>BACK<col=ff0000>!",
@@ -156,6 +159,9 @@ class ParryUnblockableWeapon extends MeleeWeapon {
     return false;
   }
 }
+
+// Nearest and farthest distance of each pool a phase call places around the player's own.
+const PHASE_POOL_DISTANCES: [number, number][] = [[1, 1], [2, 2], [3, 3], [4, 4], [4, 4]];
 
 // Lasers fire with the first attack once the cooldown drops below zero, so these
 // allow another volley 28-36 ticks after the last.
@@ -309,19 +315,37 @@ export class SolHeredit extends Mob {
 
   override contextActions(region: Region, x: number, y: number) {
     return super.contextActions(region, x, y).concat(
-      PHASE_TRANSITION_POINTS.map(([hp], idx) => ({
+      PHASE_TRANSITION_POINTS.map((_point, idx) => ({
         text: [
           { text: "Set to ", fillStyle: "white" },
-          { text: `${hp}`, fillStyle: "yellow" },
+          { text: `${phaseHitpoints(idx)}`, fillStyle: "yellow" },
           { text: " hp ", fillStyle: "white" },
         ],
         action: () => {
           Trainer.clickController.redClick();
-          this.phaseId = idx;
-          this.currentStats.hitpoint = hp;
+          this.skipToPhase(idx);
         },
       })),
     );
+  }
+
+  /**
+   * Set his Hitpoints to just where a phase begins, so that he calls it next. Crystals match that
+   * point of the fight. Returns whether it went back, which also takes away the pools.
+   */
+  skipToPhase(phase: number) {
+    const back = phase <= this.phaseId;
+    this.currentStats.hitpoint = phaseHitpoints(phase);
+    this.phaseId = phase - 1;
+    // He summons them as he calls a phase, so without transitions there are none.
+    const crystals = colosseumSettings.getSnapshot().usePhaseTransitions ? Math.max(0, phase - 1) : 0;
+    this.laserOrbs.splice(crystals).forEach((orb) => orb.vanish());
+    while (this.laserOrbs.length < crystals) this.createLaserOrb();
+    if (back) {
+      this.sandPools.splice(0).forEach((pool) => this.region.removeEntity(pool));
+      this.poolCache = {};
+    }
+    return back;
   }
 
   get attackSpeed() {
@@ -392,15 +416,15 @@ export class SolHeredit extends Mob {
     this.attackFeedback = AttackIndicators.NONE;
 
     if (
-      colosseumSettings.getSnapshot().usePhaseTransitions &&
       this.aggro && this.canAttack() &&
       this.attackDelay <= 0 &&
       this.phaseId < PHASE_TRANSITION_POINTS.length - 1
     ) {
-      const [threshold, message] = PHASE_TRANSITION_POINTS[this.phaseId + 1];
-      if (this.currentStats.hitpoint <= threshold) {
-        if (this.phaseId >= 0) {
-          // The first phase has no transition, and its line has already been said.
+      const message = PHASE_TRANSITION_POINTS[this.phaseId + 1][1];
+      if (this.currentStats.hitpoint <= phaseHitpoints(this.phaseId + 1)) {
+        // The first phase has no transition, and its line has already been said.
+        // With transitions off, his phase changes without a call.
+        if (this.phaseId >= 0 && colosseumSettings.getSnapshot().usePhaseTransitions) {
           this.forceAttack = Attacks.PHASE_TRANSITION;
           this.setOverheadText(message);
         }
@@ -413,7 +437,7 @@ export class SolHeredit extends Mob {
     }
     if (this.phaseId === 5) {
       if (--this.finalPhasePoolTimer <= 0 && this.aggro) {
-        this.tryPlacePools(this.aggro.location.x, this.aggro.location.y, 1);
+        this.tryPlacePools(this.aggro.location.x, this.aggro.location.y, [[1, 4]]);
         this.finalPhasePoolTimer = 3;
       }
     }
@@ -509,24 +533,22 @@ export class SolHeredit extends Mob {
     }
     this.forceAttack = null;
 
+    // With both autos off, his specials ignore their phase and the cooldown.
+    const forced = !settings.useShields && !settings.useSpears;
     const canSpecial = this.specialAttackCooldown <= 0;
 
     const attackPool: Attacks[] = [
       // hacky 4x weighting for autos
       ...(settings.useShields ? [Attacks.SHIELD, Attacks.SHIELD, Attacks.SHIELD, Attacks.SHIELD] : []),
       ...(settings.useSpears ? [Attacks.SPEAR, Attacks.SPEAR, Attacks.SPEAR, Attacks.SPEAR] : []),
-      ...(settings.useTriple && canSpecial && this.phaseId >= 3 ? [Attacks.TRIPLE_LONG] : []),
-      ...(settings.useTriple && canSpecial && this.phaseId >= 1 && this.phaseId < 3 ? [Attacks.TRIPLE_SHORT] : []),
-      ...(settings.useGrapple && canSpecial && this.phaseId >= 2 ? [Attacks.GRAPPLE] : []),
+      ...(settings.useTriple && (forced || (canSpecial && this.phaseId >= 1))
+        ? [this.phaseId >= 3 ? Attacks.TRIPLE_LONG : Attacks.TRIPLE_SHORT]
+        : []),
+      ...(settings.useGrapple && (forced || (canSpecial && this.phaseId >= 2)) ? [Attacks.GRAPPLE] : []),
     ];
     if (attackPool.length === 0) {
-      // at least allow it to do something
-      this.specialAttackCooldown = 0;
-      // forced an single attack  (and it can't do that attack due to phasing, for example), so allow it anyway
-      if (selectedAttacks.size > 0) {
-        return selectedAttacks.values().next().value!;
-      }
-      return null;
+      // With nothing else selected he repeats phase transitions, or only follows the player.
+      return settings.usePhaseTransitions ? Attacks.PHASE_TRANSITION : null;
     }
     return attackPool[Math.floor(Random.get() * attackPool.length)];
   }
@@ -823,7 +845,7 @@ export class SolHeredit extends Mob {
     DelayedAction.registerDelayedNpcAction(
       new DelayedAction(() => {
         this.tryPlacePool(x, y);
-        this.tryPlacePools(x, y, 5);
+        this.tryPlacePools(x, y, PHASE_POOL_DISTANCES);
       }, 1),
     );
     this.setAggro(null);
@@ -844,28 +866,31 @@ export class SolHeredit extends Mob {
     return 7;
   }
 
-  private tryPlacePools(x: number, y: number, amount: number) {
+  private tryPlacePools(x: number, y: number, distances: [number, number][]) {
     SoundCache.play(POOL_SPAWN);
     DelayedAction.registerDelayedAction(
       new DelayedAction(() => {
         SoundCache.play(POOL_SHRIEK);
       }, 2),
     );
-    for (let i = 0; i < amount; ++i) {
-      const xx = _.clamp(
-        x - 4 + Math.floor(Random.get() * 9),
-        ColosseumConstants.ARENA_WEST + 1,
-        ColosseumConstants.ARENA_EAST - 1,
-      );
-      const yy = _.clamp(
-        y - 4 + Math.floor(Random.get() * 9),
-        ColosseumConstants.ARENA_NORTH + 1,
-        ColosseumConstants.ARENA_SOUTH - 1,
-      );
-      this.tryPlacePool(xx, yy);
-    }
+    for (const [near, far] of distances) this.tryPlacePool(...this.randomArenaTile(x, y, near, far));
   }
 
+  /** Every arena tile from `near` to `far` tiles away is equally likely. */
+  private randomArenaTile(x: number, y: number, near: number, far: number): [number, number] {
+    const tiles: [number, number][] = [];
+    for (let xx = x - far; xx <= x + far; xx++) {
+      for (let yy = y - far; yy <= y + far; yy++) {
+        const inArena =
+          xx > ColosseumConstants.ARENA_WEST && xx < ColosseumConstants.ARENA_EAST &&
+          yy > ColosseumConstants.ARENA_NORTH && yy < ColosseumConstants.ARENA_SOUTH;
+        if (inArena && Math.max(Math.abs(xx - x), Math.abs(yy - y)) >= near) tiles.push([xx, yy]);
+      }
+    }
+    return tiles[Math.floor(Random.get() * tiles.length)];
+  }
+
+  /** A pool on a taken tile is lost, as in the recordings. */
   private tryPlacePool(x: number, y: number) {
     const key = `${x}.${y}`;
     if (this.poolCache[key]) {

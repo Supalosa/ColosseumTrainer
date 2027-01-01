@@ -70,12 +70,15 @@ export type FremennikPosition = "west" | "east" | "south" | "north";
 export type FremennikWarbandOptions = UnitOptions & {
   /** Formation belongs to the spawned member, independently of its combat type. */
   positionPriority: readonly [FremennikPosition, ...FremennikPosition[]];
+  /** The wave tick it spawns on, from which its attack cycle counts. */
+  spawnTick?: number;
 };
 
 /** Shared two-tile smart pathing and fixed-cycle combat for the warband. */
 export abstract class FremennikWarbander extends Mob {
   private movedThisTick = false;
   private readonly positionPriority: readonly FremennikPosition[];
+  private readonly spawnTick: number;
   /** The target's tile when this member last acted without retreating. */
   private lastTargetLocation: Location | null = null;
   /** The priority index of the position this member is retreating from this tick, or -1. */
@@ -84,6 +87,7 @@ export abstract class FremennikWarbander extends Mob {
   constructor(region: Region, location: Location, options: FremennikWarbandOptions) {
     super(region, location, options);
     this.positionPriority = [...options.positionPriority];
+    this.spawnTick = options.spawnTick ?? 0;
   }
 
   private targetPosition(position: FremennikPosition, { x, y }: Location = this.aggro.location): Location {
@@ -179,7 +183,7 @@ export abstract class FremennikWarbander extends Mob {
     const coloRegion = this.region as WavesRegion;
     // The wave clock counts completed ticks. NPCs attack before postTick
     // increments it, so the first turn after the spawn packet is tick 1.
-    const tick = coloRegion.getWaveTick() + 1;
+    const tick = coloRegion.getWaveTick() + 1 - this.spawnTick;
     return !this.movedThisTick && super.canAttack() && tick % this.attackSpeed === this.fremAttackTickOffset;
   }
 

@@ -1,4 +1,4 @@
-import type { IncomingAttackRoll, IncomingAttackRollModifiers, Player, Projectile } from "osrs-sdk";
+import type { IncomingAttackRoll, IncomingAttackRollModifiers, Mob, Player, Projectile } from "osrs-sdk";
 
 import type { WavesRegion } from "../WavesRegion";
 
@@ -18,6 +18,9 @@ export abstract class Invocation {
 
   /** The first tick after the last NPC died. */
   waveEnded() {}
+
+  /** The player set this enemy back to an earlier point of the fight. */
+  enemyReset(_enemy: Mob) {}
 
   /** A hit landed on the player. projectile.damage is capped at their Hitpoints, rolledDamage is not. */
   hitTaken(_player: Player, _projectile: Projectile) {}

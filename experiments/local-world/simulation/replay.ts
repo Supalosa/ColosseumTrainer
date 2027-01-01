@@ -3,7 +3,7 @@ import {decodeReplay,encodeReplay,ReplayError,type Attempt,type Replay} from './
 // The worker's behaviour version. Bump it whenever the worker could compute a
 // different frame from the same attempt and messages, including changes in the
 // trainer, the SDK or loadouts.ts. Replays play only on the same version.
-export const SIM_VERSION = 6
+export const SIM_VERSION = 7
 
 // An attempt begins where the worker builds a fresh player from setup: at load,
 // at a restart to setup and at a retry. The worker then resets its carried state
@@ -11,7 +11,7 @@ export const SIM_VERSION = 6
 // reproduce every later frame. A link holds one attempt, never earlier ones.
 const params = new URLSearchParams(self.location?.search)
 const replaying = params.has('replay')
-const solarFlare = () => { const flare = Number(params.get('solarFlare')); return flare === 1 || flare === 2 ? flare : 0 }
+const solarFlare = () => { const flare = Number(params.get('solarFlare')); return [1,2,3].includes(flare) ? flare : 0 }
 
 let ticks = 0
 const events:[number,unknown][] = []

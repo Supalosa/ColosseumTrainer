@@ -19,9 +19,11 @@ export interface ClientEffects {
   location(id: number, tile: Location, rotation: number): void;
   /** Sol Heredit's entrance is playing and he lands in this many ticks. Sent each tick until then. */
   entrance(ticks: number): void;
+  /** Remove every sand pool Sol Heredit has placed. */
+  clearSolPools(): void;
 }
 
 export const noClientEffects: ClientEffects = {
   varbit() {}, varp() {}, message() {}, hitsplat() {}, playerGraphic() {}, tileGraphic() {}, areaSound() {}, location() {},
-  entrance() {},
+  entrance() {}, clearSolPools() {},
 };

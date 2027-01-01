@@ -40,7 +40,10 @@ const TRACES = [
   [1,1,0,{...PILLARS,8:PILLARS[7],13:PILLARS[7],14:pillarCorner,20:nextCorner,26:nextCorner}],
   [1,2,0,{...PILLARS,8:PILLARS[7],9:pillarCorner,15:nextCorner,17:[[1816,3116],[1834,3115],[1815,3098],[1833,3097]]}],
   [12,1,3,{...SOL,13:SOL[7],14:solCorner}],
-  [12,2,3,{...SOL,8:SOL[7],9:solCorner}]
+  [12,2,3,{...SOL,8:SOL[7],9:solCorner}],
+  // Logged hits fit one tile a tick with a single tick's rest on each corner.
+  [1,3,0,{0:PILLARS[0],1:PILLARS[1],2:PILLARS[3],4:PILLARS[7],5:PILLARS[7],6:pillarCorner,9:nextCorner,10:nextCorner,11:[[1816,3116],[1834,3115],[1815,3098],[1833,3097]]}],
+  [12,3,3,{0:SOL[0],1:SOL[1],4:SOL[7],5:SOL[7],6:solCorner}]
 ]
 for (const [wave,tier,tick,trace] of TRACES) {
   const arena = start({wave,invocations:{solarflare:tier}})
@@ -51,9 +54,9 @@ for (const [wave,tier,tick,trace] of TRACES) {
   }
 }
 
-// The page's tier applies only when a Start names no invocations. Tier 3 is unsupported.
+// The page's tier applies only when a Start names no invocations. There is no tier 4.
 assert.deepEqual(flares(arrive(start({wave:1},'&solarFlare=2'),0)),PILLARS[0])
-for (const arena of [start({wave:1}),start({wave:1,invocations:{}},'&solarFlare=2'),start({wave:1,invocations:{solarflare:3}})])
+for (const arena of [start({wave:1}),start({wave:1,invocations:{}},'&solarFlare=2'),start({wave:1,invocations:{solarflare:4}})])
   for (let i=0; i<20; i++) assert.deepEqual(flares(arena.step()),[])
 
 /** Hitpoints lost on each tick after the flares appear, for a player standing still. */
@@ -69,10 +72,31 @@ function standing(x, y, solarflare, ticks) {
 const none = count => Array(count).fill(0)
 // The north-west flare reaches 1817,3112 at tick 3 and leaves at 5. The recorded hits landed three ticks
 // after the flare arrived (tick 3848, hit 3851). Arriving alone did not hurt: that takes a second tick together.
-assert.deepEqual(standing(1817,3112,1,10),[...none(5),19,...none(4)])
-assert.deepEqual(standing(1817,3112,2,10),[...none(5),29,...none(4)])
+assert.deepEqual(standing(1817,3112,1,10),[...none(5),20,...none(4)])
+assert.deepEqual(standing(1817,3112,2,10),[...none(5),20,...none(4)])
+// Tier 3 passes in a tick, and still hurts.
+assert.deepEqual(standing(1817,3112,3,10),[...none(3),20,...none(6)])
+// It turns off a protection prayer the tick before the damage, and only at tier 3. Others stay on.
+for (const tier of [2,3]) {
+  const arena = start({wave:11,aggressive:false,invocations:{solarflare:tier},preconstructed:{player:{x:19,y:20},countdown:false,
+    reinforcements:'none',npcs:[{type:'jaguar-warrior',x:33,y:28,attackPattern:null}]}})
+  let frame
+  do frame = arena.step(); while (frame.phase!==2)
+  arena.send({prayer:23}) // Protect from Melee
+  arena.send({prayer:18}) // Steel Skin
+  const lit = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
+  const shown = Array.from({length:8},() => { const next = arena.step(), loss = frame.hp-next.hp; frame = next; return [loss,lit(next)] })
+  const hit = shown.findIndex(([loss]) => loss)
+  const both = shown[0][1], others = both & ~(1<<14)
+  assert(others && both!==others)
+  assert.deepEqual(shown.map(([,on]) => on),shown.map((_,t) => tier===3 && t>=hit-1 ? others : both))
+  if (tier===2) continue
+  arena.send({prayer:23})
+  arena.step()
+  assert(lit(arena.step()) & 1<<14)
+}
 // Beside its path is safe on both sides, and diagonally off its corner.
-for (const tier of [1,2])
+for (const tier of [1,2,3])
   for (const [x,y] of [[1817,3111],[1814,3111],[1814,3112]])
     assert.deepEqual(standing(x,y,tier,20),none(20),`${x},${y} at tier ${tier}`)
 assert.deepEqual(standing(1817,3112,0,20),none(20))

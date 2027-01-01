@@ -16,6 +16,12 @@ import { colosseumSettings } from '../../../src/content/colosseum/js/ColosseumSe
 import { WavesRegion, WAVE_COMPOSITIONS, type WaveNumber } from '../../../src/content/colosseum/js/WavesRegion'
 import type { PreconstructedWave } from '../../../src/content/colosseum/js/PreconstructedWave'
 
+/** Sol Heredit's attack settings for a Start, which names the attacks to leave out. */
+function solAttacks(without:unknown) {
+  const on = (attack:string) => !Array.isArray(without) || !without.includes(attack)
+  return {useSpears:on('spear'),useShields:on('shield'),useTriple:on('triple'),useGrapple:on('grapple'),usePhaseTransitions:on('phases')}
+}
+
 function waveItem(id:number|null):Item|null {
   if (id === null) return null
   const template = LoadoutRegistry.get(id)
@@ -48,9 +54,9 @@ class DesktopWavesRegion extends WavesRegion {
   }
 
   /** Start the selected wave, or a preconstructed one. Returns true when it moved the player. */
-  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null,entrance=false) {
+  start(wave:WaveNumber,forceDoubleSouth:boolean,npcsAggressive:boolean,preconstructed:PreconstructedWave|null=null,entrance=false,withoutAttacks?:unknown) {
     this.setSelectedWave(wave)
-    colosseumSettings.set({forceDoubleSouth,npcsAggressive},false)
+    colosseumSettings.set({forceDoubleSouth,npcsAggressive,...solAttacks(withoutAttacks)},false)
     this.usePreconstructedWave(preconstructed)
     this.requestWaveStart(entrance)
     const tile = preconstructed?.player

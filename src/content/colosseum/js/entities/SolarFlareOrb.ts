@@ -78,8 +78,8 @@ export class SolarFlareOrb extends Entity {
       player.location.x === this.location.x &&
       player.location.y === this.location.y
     ) {
-      // Traced: tier 1 hit 17 and 19. The ranges around them, and tier 2's, are assumed.
-      const damage = (this.level <= 1 ? 10 : 20) + Math.floor(Random.get() * 10);
+      // Logged: 10 to 20 at every tier (90, 93 and 27 hits), though the modifier's text promises more above tier 1.
+      const damage = 10 + Math.floor(Random.get() * 11);
       // The overlap is detected before the flare leaves its current tile.
       // Queue after player processing so the hitsplat lands next tick.
       DelayedAction.registerDelayedAction(
@@ -89,10 +89,12 @@ export class SolarFlareOrb extends Entity {
         ),
       );
       if (this.level === 3) {
-        // disable prayers
-        player.prayerController.findPrayerByName("Protect from Melee")?.deactivate();
-        player.prayerController.findPrayerByName("Protect from Range")?.deactivate();
-        player.prayerController.findPrayerByName("Protect from Magic")?.deactivate();
+        // Logged: protection prayers go off the tick before the damage. Others stay on.
+        for (const style of ["Melee", "Range", "Magic"]) {
+          const prayer = player.prayerController.findPrayerByName(`Protect from ${style}`);
+          // At once, and the player can turn it straight back on.
+          if (prayer?.isActive) prayer.disableForTicks(0);
+        }
       }
     }
     if (this.waitTicks <= 0 && this.moveTick <= 0) {

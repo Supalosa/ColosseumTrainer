@@ -130,4 +130,29 @@ function destroy(delay) {
   assert.equal(finish(arena,index),controlEnd)
 }
 
+// Sol Heredit's totem heals 75. Setting him back a phase removes it, or the wait for its return.
+for (const destroyed of [false,true]) {
+  const arena = require('./worker-harness.cjs')('?desktop&waves')
+  const sol = frame => frame.mobs.find(mob=>mob.id===12821)
+  arena.math.random = () => 0.3
+  arena.send({wave:12,invocations:{totemic:1}})
+  let frame
+  do frame = arena.step(); while (frame.phase!==2)
+  arena.send({solPhase:3})
+  frame = arena.step()
+  assert(totem(frame))
+  if (destroyed) {
+    arena.send({attack:totem(frame).index})
+    for (let i=0; totem(frame); i++) { assert(i<20); frame = arena.step() }
+  } else {
+    for (let i=0; !sol(frame).healed; i++) { assert(i<12); frame = arena.step() }
+    assert.deepEqual([sol(frame).hp,sol(frame).healed],[824,75])
+  }
+  arena.send({solPhase:0})
+  frame = arena.step()
+  assert.deepEqual([sol(frame).hp,totem(frame)],[1500,undefined])
+  arena.send({solPhase:3})
+  assert(totem(arena.step()))
+}
+
 console.log('Totem arrival, healing, destruction and removal passed')

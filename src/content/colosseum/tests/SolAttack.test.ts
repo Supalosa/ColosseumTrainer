@@ -1,6 +1,7 @@
 import "../../../../test/setupFiles";
 
 import { DelayedAction, EquipmentControls, EquipmentTypes, Player, Random, Settings, TestRegion, Viewport, World } from "osrs-sdk";
+import { colosseumSettings } from "../js/ColosseumSettings";
 import { Attacks, SolHeredit } from "../js/mobs/SolHeredit";
 
 type SolGrappleTestAccess = {
@@ -168,7 +169,7 @@ describe("sol heredit attacks", () => {
     region.addMob(boss);
     jest.spyOn(boss as any, "tryPlacePool").mockImplementation(() => {});
     boss.phaseId = 0;
-    boss.currentStats.hitpoint = 1350;
+    boss.currentStats.hitpoint = 1349;
     boss.laserOrbCooldown = 20;
     const fire = jest.spyOn(boss as any, "fireOrbs").mockImplementation(() => {});
     world.tickWorld(7);
@@ -176,6 +177,103 @@ describe("sol heredit attacks", () => {
     expect(fire).not.toHaveBeenCalled();
     world.tickWorld();
     expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("a phase call surrounds the player with pools at fixed distances, inside the arena", () => {
+    for (const [x, y] of [[27, 25], [20, 19], [33, 26]]) {
+      reset();
+      region.addMob(boss);
+      player.setLocation({ x, y });
+      const pools = jest.spyOn(boss as any, "tryPlacePool");
+      boss.setAggro(player);
+      (boss as any).phaseTransition(1);
+      DelayedAction.afterNpcTick();
+      DelayedAction.tick();
+      DelayedAction.afterNpcTick();
+      const tiles = pools.mock.calls as [number, number][];
+      expect(tiles.map(([px, py]) => Math.max(Math.abs(px - x), Math.abs(py - y)))).toEqual([0, 1, 2, 3, 4, 4]);
+      expect(tiles.every(([px, py]) => px >= 20 && px <= 33 && py >= 19 && py <= 32)).toBe(true);
+    }
+  });
+
+  test("he attacks at exactly a phase's Hitpoints and calls it below them", () => {
+    boss.setAggro(player);
+    region.addMob(boss);
+    boss.phaseId = 2;
+    boss.currentStats.hitpoint = 750;
+    world.tickWorld();
+    expect([boss.phaseId, boss.attackDelay > 0]).toEqual([2, true]);
+    boss.attackDelay = 0;
+    boss.currentStats.hitpoint = 749;
+    player.currentStats.hitpoint = 99;
+    world.tickWorld();
+    expect([boss.phaseId, boss.overheadText]).toEqual([3, "You can't win!"]);
+  });
+
+  test("a phase skip calls that phase with its crystals, and going back clears the pools", () => {
+    boss.setAggro(player);
+    region.addMob(boss);
+    const pools = () => region.entities.filter((entity) => entity.constructor.name === "SolSandPool").length;
+    const skip = (phase: number) => {
+      boss.attackDelay = 0;
+      const back = boss.skipToPhase(phase);
+      player.currentStats.hitpoint = 99;
+      world.tickWorld();
+      return [back, boss.currentStats.hitpoint, boss.phaseId, boss.laserOrbs.length, boss.overheadText];
+    };
+    (boss as any).tryPlacePool(20, 20);
+    expect(skip(4)).toEqual([false, 374, 4, 4, "Ralos guides my hand!"]);
+    expect(pools()).toBeGreaterThan(0);
+    boss.setAggro(player);
+    expect(skip(2)).toEqual([true, 1124, 2, 2, "Impressive. Let's see how you handle this..."]);
+    world.tickWorld(); // his call places its pools a tick later
+    boss.setAggro(player);
+    expect(skip(0).slice(0, 4)).toEqual([true, 1500, 0, 0]);
+    expect(pools()).toBe(0);
+  });
+
+  describe("with attacks turned off", () => {
+    const ALL_ON = { useSpears: true, useShields: true, useTriple: true, useGrapple: true, usePhaseTransitions: true };
+    const NONE = { useSpears: false, useShields: false, useTriple: false, useGrapple: false, usePhaseTransitions: false };
+    afterEach(() => colosseumSettings.set(ALL_ON, false));
+
+    /** What he would pick right after a special, over many rolls. */
+    const picks = (phase: number, settings: Partial<typeof ALL_ON>) => {
+      colosseumSettings.set({ ...NONE, ...settings }, false);
+      boss.phaseId = phase;
+      return Array.from(new Set(Array.from({ length: 60 }, () => {
+        boss.specialAttackCooldown = 2;
+        boss.forceAttack = Attacks.SPEAR;
+        return (boss as any).selectAttack();
+      }))).sort();
+    };
+
+    test("specials alone ignore the phase and cooldown", () => {
+      expect(picks(0, { useTriple: true, useGrapple: true })).toEqual(["grapple", "triple_short"]);
+      expect(picks(3, { useTriple: true, useGrapple: true, usePhaseTransitions: true })).toEqual(["grapple", "triple_long"]);
+      expect(picks(0, { useGrapple: true })).toEqual(["grapple"]);
+    });
+
+    test("one auto keeps the cooldown, and nothing selected leaves him idle", () => {
+      expect(picks(3, { useShields: true, useTriple: true, useGrapple: true })).toEqual(["shield"]);
+      expect(picks(3, { usePhaseTransitions: true })).toEqual(["phase_transition"]);
+      expect(picks(3, {})).toEqual([null]);
+    });
+
+    test("without transitions his phase still follows his Hitpoints", () => {
+      colosseumSettings.set({ ...ALL_ON, usePhaseTransitions: false }, false);
+      boss.setAggro(player);
+      region.addMob(boss);
+      boss.phaseId = 2;
+      boss.currentStats.hitpoint = 749;
+      world.tickWorld();
+      expect([boss.phaseId, boss.overheadText, boss.laserOrbs.length]).toEqual([3, null, 0]);
+      boss.attackDelay = 0;
+      player.currentStats.hitpoint = 99;
+      boss.skipToPhase(1);
+      world.tickWorld();
+      expect([boss.phaseId, boss.laserOrbs.length]).toEqual([1, 0]);
+    });
   });
 
   test("sand pools stop hurting when the boss dies", () => {
@@ -194,7 +292,7 @@ describe("sol heredit attacks", () => {
     jest.spyOn(boss as any, "tryPlacePool").mockImplementation(() => {});
     const pools = jest.spyOn(boss as any, "tryPlacePools").mockImplementation(() => {});
     boss.phaseId = 4;
-    boss.currentStats.hitpoint = 150;
+    boss.currentStats.hitpoint = 149;
     const fire = jest.fn();
     boss.laserOrbs = [{ fire } as any];
     boss.laserOrbCooldown = 20;
@@ -208,7 +306,7 @@ describe("sol heredit attacks", () => {
       world.tickWorld();
       player.currentStats.hitpoint = 99;
       if (fire.mock.calls.length) fired.push(tick);
-      if (pools.mock.calls.some(([, , amount]) => amount === 1)) extraPools.push(tick);
+      if (pools.mock.calls.some(([, , distances]) => (distances as unknown[]).length === 1)) extraPools.push(tick);
     }
     // Attacks land on 7, 12, 17 and 22. Ten ticks after the first volley is too soon.
     expect(fired).toEqual([7, 22]);

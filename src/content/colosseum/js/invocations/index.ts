@@ -5,6 +5,7 @@ import { Frailty } from "./Frailty";
 import type { Invocation } from "./Invocation";
 import { Mantimayhem } from "./Mantimayhem";
 import { Myopia } from "./Myopia";
+import { Quartet } from "./Quartet";
 import { Reentry } from "./Reentry";
 import { Relentless } from "./Relentless";
 import { SolarFlare } from "./SolarFlare";
@@ -24,9 +25,10 @@ export const INVOCATIONS = {
   reentry: { type: Reentry, tiers: 1, varbit: 9792 },
   blasphemy: { type: Blasphemy, tiers: 3, varbit: 9790 },
   relentless: { type: Relentless, tiers: 3, varbit: 9798 },
+  quartet: { type: Quartet, tiers: 1 },
   totemic: { type: Totemic, tiers: 1 },
   doom: { type: Doom, tiers: 3, varbit: 10681 },
-  solarflare: { type: SolarFlare, tiers: 2, varbit: 9797 },
+  solarflare: { type: SolarFlare, tiers: 3, varbit: 9797 },
   myopia: { type: Myopia, tiers: 3, varbit: 9795 },
   frailty: { type: Frailty, tiers: 3, varbit: 9796 },
 } satisfies Record<string, Definition>;

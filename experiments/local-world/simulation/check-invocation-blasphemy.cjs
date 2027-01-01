@@ -37,7 +37,7 @@ assert.deepEqual(nextHit(fight('javelin-colossus',MISS,{blasphemy:3})),[45,27])
 
 // So does a Solar Flare. The far, passive jaguar never attacks.
 assert.deepEqual(nextHit(start(MISS,{wave:11,aggressive:false,invocations:{solarflare:1,blasphemy:3},preconstructed:{player:{x:19,y:20},
-  countdown:false,reinforcements:'none',npcs:[{type:'jaguar-warrior',x:33,y:28,attackPattern:null}]}})),[19,9])
+  countdown:false,reinforcements:'none',npcs:[{type:'jaguar-warrior',x:33,y:28,attackPattern:null}]}})),[20,12])
 
 // Running out stops at 0, and the prayer goes off two ticks later.
 {

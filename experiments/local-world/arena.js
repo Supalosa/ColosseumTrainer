@@ -2,14 +2,14 @@
 // extents are the reachable interior of WavesRegion.ts's perimeter and gates.
 // Rows use trainer coordinates, starting at y=10. The end gates are separate.
 const arenaRows = [
-  [19, 34], [17, 36], [16, 38], [15, 38], // 10–13
+  [19, 34], [17, 36], [15, 38], [14, 39], // 10–13
   [13, 40], [13, 40], [12, 41], [12, 41],
   [11, 42], [11, 42], [11, 41], [11, 40],
   [10, 40], [10, 40], [11, 40], [11, 40],
   [11, 40], [11, 40], [10, 40], [10, 40],
   [11, 40], [11, 41], [11, 42], [11, 42],
   [12, 41], [12, 41], [13, 40], [13, 40],
-  [15, 38], [15, 38], [17, 36], [19, 34], // 38–41
+  [14, 39], [15, 38], [17, 36], [19, 34], // 38–41
 ]
 
 // The scene exporter places the center of trainer tile (24, 24) at (0, 0).

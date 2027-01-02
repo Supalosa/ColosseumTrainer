@@ -7,18 +7,34 @@ import {Potion} from '../../../../osrs-sdk/src/sdk/gear/Potion'
 import {Weapon} from '../../../../osrs-sdk/src/sdk/gear/Weapon'
 import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
 import type {Item} from '../../../../osrs-sdk/src/sdk/Item'
+import type {UnitEquipment} from '../../../../osrs-sdk/src/sdk/Unit'
 import {itemId} from './worker'
 import {RangingPotion,TimedPotion,timers} from './effects'
 import {Obligator} from './obligator'
 import {bankPlace} from './bank'
 
 // Wire format: eleven equipped items in slot order followed by 28 inventory
-// items, using cache IDs (zero means empty) for both directions.
+// items, using cache IDs (zero means empty) for both directions. A quiver's
+// ammunition, if it holds any, follows as one more.
 export const slots = ['helmet','cape','necklace','weapon','chest','offhand','legs','gloves','feet','ring','ammo'] as const
+const GEAR = slots.length+28
+/** What a player has, in the wire format. */
+export function gearIds({equipment,inventory}:{equipment:UnitEquipment,inventory:(Item|null)[]}) {
+  const quiver = itemId(equipment.quiverAmmo)
+  return [...slots.map(slot=>itemId(equipment[slot])),...inventory.map(itemId),...quiver ? [quiver] : []]
+}
+/** New items for a list in the wire format. */
+export function gearItems(ids:number[]) {
+  const fresh = ids.map(id=>createItem(id) ?? null)
+  return {
+    equipment:{...Object.fromEntries(slots.map((slot,i)=>[slot,fresh[i]])),quiverAmmo:fresh[GEAR] ?? null} as UnitEquipment,
+    inventory:fresh.slice(slots.length,GEAR)
+  }
+}
 const partial = new Map<number,{name:string,create:()=>Potion}>()
 const items = new Map<number,{name:string,slot:number,twoHanded:boolean,create:()=>Item}>()
 function register(item:Item,create:()=>Item,name:string=item.itemName ?? item.constructor.name.replace(/([a-z])([A-Z])/g,"$1 $2")) {
-  const slot = item instanceof Equipment ? slots.indexOf(EQUIPMENT_TYPE_TO_SLOT[item.type]) : -1
+  const slot = item instanceof Equipment ? slots.findIndex(slot=>slot===EQUIPMENT_TYPE_TO_SLOT[item.type]) : -1
   items.set(itemId(item),{name,slot,twoHanded:item instanceof Weapon && item.isTwoHander,create})
   // Partial doses can be saved and restored, but spawn only full potions.
   if (item instanceof Potion) for (let doses=1;doses<4;doses++) {
@@ -86,15 +102,15 @@ export const lessonPotions = (player:Player) => startPotions(player,USUAL)
 /** The built-in setups. With ?setups a fresh player has the first one's items, and joining a fight partway through starts with midWave's. */
 const PRESETS:{name:string,ids:number[],midWave?:true}[] = [
   {name:'Waves (Max Gear)',ids:[
-    26382,21295,12002,27275,30753,0,30756,31106,31097,28307,11212,
+    26382,21295,12002,27275,30753,0,30756,31106,31097,28307,33595,
     23995,22981,22325,34715, 29801,27610,12695,2444, 20997,26235,27235,27238, 33639,28951,28310,27241,
     13652,6685,6685,10925, 6685,6685,3024,10925, 23685,23733,30875,3024]},
   {name:'Max Melee',ids:[
-    26382,21295,29801,22325,30753,0,30756,22981,31097,28307,11212,
+    26382,21295,29801,22325,30753,0,30756,22981,31097,28307,33595,
     27275,31106,0,34715, 12002,27610,12695,2444, 20997,26235,27235,27238, 33639,28951,28310,27241,
     13652,6685,6685,10925, 6685,6685,3024,10925, 23685,23733,30875,3024]},
   {name:'Max Range',midWave:true,ids:[
-    27235,28951,33639,20997,27238,0,27241,26235,31097,28310,11212,
+    27235,28951,33639,20997,27238,0,27241,26235,31097,28310,33595,
     27275,31106,0,34715, 12002,27610,12695,2444, 22325,22981,26382,30753, 29801,21295,28307,30756,
     13652,6685,6685,10925, 6685,6685,3024,10925, 23685,23733,30875,3024]}
 ]
@@ -110,11 +126,12 @@ export function catalog() {
 }
 
 function validSetup(ids:unknown):ids is number[] {
-  if (!Array.isArray(ids) || ids.length!==slots.length+28) return false
+  if (!Array.isArray(ids) || (ids.length!==GEAR && ids.length!==GEAR+1)) return false
   for (let i=0;i<ids.length;i++) {
-    if (ids[i]===0 || (i>=slots.length && partial.has(ids[i]))) continue
+    const slot=i===GEAR ? slots.indexOf('ammo') : i<slots.length ? i : -1
+    if (ids[i]===0 || (slot<0 && partial.has(ids[i]))) continue
     const item=items.get(ids[i])
-    if (!item || (i<slots.length && item.slot!==i)) return false
+    if (!item || (slot>=0 && item.slot!==slot)) return false
   }
   return !(items.get(ids[3])?.twoHanded && ids[5])
 }
@@ -134,9 +151,7 @@ export function restoreSetup(player:Player) {
   restoreItems(player)
 }
 function restoreItems(player:Player,ids=saved!) {
-  const fresh = ids.map(id=>createItem(id) ?? null)
-  const equipment = Object.fromEntries(slots.map((slot,i)=>[slot,fresh[i]]))
-  player.setUnitOptions({equipment,inventory:fresh.slice(slots.length)})
+  player.setUnitOptions(gearItems(ids))
   player.useSpecialAttack=false
 }
 
@@ -183,7 +198,9 @@ export function editSetup(player:Player,data:Edit,cleared=false) {
       left--
     }
   } else if (data.removeWorn) {
-    player.setUnitOptions({equipment:Object.fromEntries(slots.map(slot=>[slot,null])),inventory:player.inventory})
+    // Recorded: depositing a worn quiver leaves its ammunition in its slot.
+    const {quiverAmmo}=player.equipment
+    player.setUnitOptions({equipment:{...Object.fromEntries(slots.map(slot=>[slot,null])),quiverAmmo},inventory:player.inventory})
     player.useSpecialAttack=false
   }
 }

@@ -35,7 +35,7 @@ export function clearLocations() { for (const key of [...lasting.keys()]) if (ke
 function keep(block:number[]) {
   for (let i=0; i<block.length;) {
     const kind = block[i]
-    const length = kind === 1 ? 3+(block[i+1]<<8 | block[i+2]) : LASTING[kind] ?? {2:9,3:11,4:11,7:3,8:1}[kind]!
+    const length = kind === 1 ? 3+(block[i+1]<<8 | block[i+2]) : LASTING[kind] ?? {2:9,3:11,4:11,7:3,8:1,11:3}[kind]!
     const record = block.slice(i,i+length)
     // A varbit or varp is known by its ID, and a location by its tile.
     if (kind in LASTING) lasting.set([kind,...kind === 5 ? record.slice(3,7) : record.slice(1,3)].join(),record)
@@ -52,6 +52,9 @@ export function joinEffects(at:{x:number,y:number},pools:{location:{x:number,y:n
   data.push(...[...lasting.values()].flat())
   for (const {location,age} of pools) { data.push(10); words(...tile(location),age) }
 }
+
+/** Show the item in the quiver's slot, or 0 for none. A teleport empties the slot on the client, so this follows one. */
+export function quiverAmmo(id:number) { data.push(11); words(id) }
 
 export const takeHitsplats = () => splats.splice(0)
 

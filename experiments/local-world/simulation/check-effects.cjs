@@ -100,6 +100,48 @@ const prayers = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
   const reset = step({wave:1,setup:true})
   assert.deepEqual([reset.special,reset.surge,reset.flags],[100,0,0])
 }
+// Dinh's bulwark: poses, glow, then a Shield Bash on ten NPCs around the player and two beyond its reach.
+{
+  const {step,send,math} = create()
+  math.random = () => 0.5
+  send({loadout:[0,0,0,28810,0,22322,0,0,0,0,0,21015,...Array(27).fill(0)]})
+  step()
+  const worn = step({equip:0,item:21015})
+  assert.deepEqual([0,1].map(slot=>inventory(worn,slot)),[28810,22322])
+  assert.deepEqual(worn.effects,[['playerGraphic',1336,0,0,0]])
+  assert.deepEqual(worn.sounds,[[2245,0]])
+  const poses = Buffer.from([7508,823,7510,7510,7510,7510,7509].flatMap(id=>[id>>8,id&255]).reverse().map(value=>value+128 & 255))
+  assert(worn.player.includes(poses))
+
+  const at = (x,y) => ({type:'serpent-shaman',x,y,attackPattern:null})
+  const near = [[-2,-2],[-1,-2],[0,-2],[1,-2],[2,-2],[-2,2],[-1,2],[0,2],[5,5]].map(([x,y])=>at(26+x,26+y))
+  // The clicked NPC comes last in the region's order.
+  send({wave:4,aggressive:false,preconstructed:{player:{x:26,y:26},countdown:false,reinforcements:'none',
+    npcs:[at(32,26),at(26,20),...near,at(27,26)]}})
+  let frame = step()
+  while (!frame.mobs.length) frame = step()
+  const target = frame.mobs.find(mob=>mob.x===1798+27 && mob.y===3132-26)
+  send({prayer:21}) // Protect from Magic, against twelve shamans.
+  send({special:true})
+  send({attack:target.index})
+  for (let i=0; frame.special===100; i++) { assert(i<10); frame = step() }
+  assert.deepEqual([frame.special,frame.flags,frame.spot],[50,0,-1])
+  assert.deepEqual(frame.effects.filter(([kind])=>kind!=='varbit'),[['playerGraphic',1336,1,0,0],['areaSound',3454,1798+26,3132-26,5,0]])
+  assert(!frame.sounds.some(([id])=>id===3454))
+  assert(frame.player.includes(Buffer.from([7511>>8,7511&255,0])))
+  const landed = step()
+  const hit = landed.mobs.filter(mob=>mob.hits.length)
+  assert.equal(hit.length,9)
+  assert(hit.some(mob=>mob.index===target.index))
+  assert(hit.every(mob=>mob.hits.length===1 && Math.abs(mob.x-1824)<=5 && Math.abs(mob.y-3106)<=5))
+  assert.equal(landed.special,50)
+  // The next attack is an ordinary one, five ticks after the special: one NPC and its own sound.
+  for (let i=0; i<3; i++) assert(!step().sounds.some(([id])=>id===3454))
+  const normal = step()
+  assert(normal.sounds.some(([id])=>id===3454))
+  assert.deepEqual([normal.special,normal.effects],[50,[]])
+  assert.deepEqual(step().mobs.filter(mob=>mob.hits.length).map(mob=>mob.index),[target.index])
+}
 // One damaging hit and one block in the same update, followed by silence.
 {
   const {step,send,math} = create()

@@ -51,6 +51,12 @@ for (const [id,slot] of [[29028,0],[24271,0],[19547,2],[29022,4],[29025,6],[2980
   assert.equal(gear()[slot],id)
   assert.equal(inventory(0),0)
 }
+// The built-in setups start with seeking dragon arrows, and a saved setup with dragon arrows keeps them.
+for (const {ids} of [waves,sol,mid]) assert.equal(ids[10],33595)
+assert.deepEqual([33595,11212].map(id=>items.find(item=>item.id===id)?.slot),[10,10])
+send({loadout:sol.ids.with(10,11212)})
+tick()
+assert.deepEqual(gear(),Array.from(sol.ids).with(10,11212))
 send({loadout:sol.ids})
 tick()
 assert.deepEqual(gear(),Array.from(sol.ids))
@@ -90,6 +96,50 @@ send({wave:2,setup:true})
 tick()
 assert.deepEqual(gear(),custom)
 assert.deepEqual(floor(),started)
+// A quiver's ammunition follows the 39 items as a 40th, and a teleport takes its slot on the client as empty.
+const quiver = ()=>decode(frame).effects.filter(([kind])=>kind==='quiverAmmo').map(([,id])=>id)
+const CROSSBOWS=34681, BOLTS=34696, ARROWS=33595, QUIVER=28951
+assert.deepEqual([CROSSBOWS,BOLTS].map(id=>{ const {slot,twoHanded}=items.find(item=>item.id===id); return [slot,twoHanded] }),[[3,true],[10,false]])
+send({loadout:mid.ids})
+tick()
+assert.deepEqual(quiver(),[],'a setup of 39 items sends nothing new')
+const armed=Array.from(mid.ids).with(3,CROSSBOWS).with(11,BOLTS)
+send({loadout:armed})
+send({equip:0,item:BOLTS})
+tick()
+assert.deepEqual(gear(),armed.with(11,0))
+assert.deepEqual(quiver(),[BOLTS])
+// A weapon with poses of its own names their cache sequences: idle, turn, walk, back, left, right and run.
+const poses=[15110,15111,15111,15111,15111,15111,15112].flatMap(id=>[id>>8,id&255])
+assert(decode(frame).player.includes(Buffer.from(poses.reverse().map(value=>value+128))))
+tick()
+assert.deepEqual(quiver(),[])
+// The setup editor saves that as 40 items. A start and a restart keep them, also with the quiver off.
+const dual=[...armed.with(11,0),BOLTS]
+for (const setup of [dual,dual.with(1,21295)]) {
+  send({loadout:setup})
+  send({wave:2})
+  tick()
+  send({unequip:14,item:BOLTS})
+  tick()
+  assert.deepEqual([inventory(0),...quiver()],[BOLTS,0])
+  send({wave:2,setup:true})
+  tick()
+  assert.deepEqual(gear(),setup.slice(0,39))
+  assert.deepEqual(quiver(),[BOLTS])
+}
+// Only ammunition fits, a full inventory keeps it in, and a bank deposit leaves it there.
+for (const wrong of [385,CROSSBOWS,999999]) send({loadout:dual.with(39,wrong)})
+send({loadout:dual.map((id,i)=>i>=11 && i<39 && !id ? 385 : id)})
+send({unequip:14,item:BOLTS})
+send({unequip:14,item:ARROWS})
+send({removeWorn:true})
+tick()
+assert.deepEqual(gear().slice(0,11),Array(11).fill(0))
+assert(!gear().includes(BOLTS))
+send({loadout:gear().slice(0,11).concat(Array(28).fill(0))})
+tick()
+assert.deepEqual(quiver(),[0])
 // A setup's potions: attack, strength, defence, ranged and magic levels, then the two divine timers.
 const levels = () => { const {levels,combat,ranged}=decode(frame); return [...levels,combat>0,ranged>0] }
 const usual=[118,118,118,112,99,false,false]

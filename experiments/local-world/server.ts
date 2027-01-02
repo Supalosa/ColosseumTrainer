@@ -9,7 +9,7 @@ import {readInvocations} from "../../src/content/colosseum/js/invocations"
 import {clearLasting,clearLocations,clientEffects,effectsBlock,joinEffects} from "./simulation/client-effects"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
-import {catalog,createItem,editSetup,editsSetup,lessonPotions,potionBits,restoreSetup,setPotions,slots,topUp,usesSetup} from "./simulation/loadouts"
+import {catalog,createItem,editSetup,editsSetup,gearIds,gearItems,lessonPotions,potionBits,restoreSetup,setPotions,topUp,usesSetup} from "./simulation/loadouts"
 import {beginAttempt,countTick,exportReplay,hashFrame,observePhase,recordMessage,replayHandler} from "./simulation/replay"
 import type {Attempt as ReplayAttempt,Replay} from "./simulation/replay-codec"
 import {SolSandPool} from "../../src/content/colosseum/js/entities/SolSandPool"
@@ -181,9 +181,9 @@ function resetAttempt(seed:number) {
 
 /** What a replay needs to rebuild the fresh player: its seed, setup, tile and session XP. Null if a replay cannot hold it. */
 function describeAttempt(seed:number):ReplayAttempt|null {
-  const gear = [...slots.map(slot => itemId(player.equipment[slot])),...player.inventory.map(itemId)]
+  const gear = gearIds(player)
   const floor = floorItems(waves!).map(item => [itemId(item),item.groundLocation.x,item.groundLocation.y] as [number,number,number])
-  if (gear.length !== 39 || [...gear,...floor.map(([id]) => id)].some(id => createItem(id) === undefined)) return null
+  if (player.inventory.length !== 28 || [...gear,...floor.map(([id]) => id)].some(id => createItem(id) === undefined)) return null
   return {seed,wave:prepared.wave,tile:[previous.x,previous.y],state:[prepared.south,prepared.aggressive,reset,sentPoison,solarFlare].map(Number),
     xp:[...experience].map(([skill,xp]) => [skill,Math.round(xp*10)] as [string,number]),gear,floor,potions:potionBits()}
 }
@@ -198,8 +198,7 @@ function startAttempt(trigger:unknown,seed=randomSeed()) {
 function applyAttempt(a:ReplayAttempt) {
   const fresh = (id:number) => createItem(id) ?? null
   attempt = {
-    equipment:Object.fromEntries(slots.map((slot,i) => [slot,fresh(a.gear[i])])) as UnitEquipment,
-    inventory:a.gear.slice(slots.length).map(fresh),
+    ...gearItems(a.gear),
     floor:a.floor.map(([id,x,y]) => Object.assign(fresh(id)!,{groundLocation:{x,y}}))
   }
   setPotions(a.potions)

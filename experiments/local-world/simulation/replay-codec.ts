@@ -1,9 +1,9 @@
-// Replay link format 2: deflate-raw of the body below, as base64url.
+// Replay link formats 2 and 3: deflate-raw of the body below, as base64url.
 //
-//   u8 format (2)            u8 trainer, numbered by the client
+//   u8 format                u8 trainer, numbered by the client
 //   u32 SIM_VERSION, which only explains a replay that no longer matches
 //   the attempt: u32 seed, varint wave, the last tile sent (2 signed varints),
-//     session XP (u8 count, then skill and tenths), 39 gear IDs (11 worn, 28 carried),
+//     session XP (u8 count, then skill and tenths), 39 gear IDs (11 worn, 28 carried), then in format 3 the quiver's ammunition,
 //     the floor (varint count, then ID and tile), the setup's active potions as bits,
 //     and the trainer's own numbers (u8 count, then signed varints)
 //   varint ticks             u32 frame hash from the attempt's start through those ticks
@@ -14,7 +14,8 @@
 // matches cannot be shared, so links never carry arbitrary JSON.
 // A layout is text here. The client turns it into the worker's preconstructed
 // wave and back, so links to layouts and to fights can share one encoding.
-export const FORMAT = 2
+// Format 3 is only for a quiver that holds something, so every other link still opens in an older client.
+export const FORMAT = 3
 const MAX_TICKS = 100_000, MAX_ACTIONS = 100_000, MAX_BYTES = 1 << 20, MAX_LAYOUT = 400
 
 /** Where an attempt begins: what the worker builds from setup, then resets and reseeds. state is the trainer's own. */
@@ -151,8 +152,9 @@ function readWave(r:Reader) {
 
 export function encodeBody(replay:Replay):Uint8Array {
   const w = new Writer(), a = replay.attempt
-  w.u8(FORMAT); w.u8(replay.trainer); w.u32(replay.sim)
-  if (a.gear.length !== GEAR || ![a.wave, a.potions, ...a.gear].every(int) || !a.state.every(sint) || !a.xp.every(([skill]) => SKILLS.includes(skill)))
+  const quiver = a.gear.length === GEAR+1
+  w.u8(quiver ? 3 : 2); w.u8(replay.trainer); w.u32(replay.sim)
+  if (!quiver && a.gear.length !== GEAR || ![a.wave, a.potions, ...a.gear].every(int) || !a.state.every(sint) || !a.xp.every(([skill]) => SKILLS.includes(skill)))
     throw new ReplayError('This attempt cannot be stored in a replay link')
   w.u32(a.seed); w.uv(a.wave); w.sv(a.tile[0]); w.sv(a.tile[1])
   w.u8(a.xp.length)
@@ -180,11 +182,11 @@ export function encodeBody(replay:Replay):Uint8Array {
 export function decodeBody(buf:Uint8Array):Replay {
   const r = new Reader(buf)
   const format = r.u8()
-  if (format !== FORMAT) throw new ReplayError(format > FORMAT ? 'This replay needs a newer trainer version' : 'This replay link is damaged')
+  if (format !== 2 && format !== 3) throw new ReplayError(format > FORMAT ? 'This replay needs a newer trainer version' : 'This replay link is damaged')
   const trainer = r.u8(), sim = r.u32(), seed = r.u32(), wave = r.uv()
   const tile:[number,number] = [r.sv(), r.sv()]
   const xp = Array.from({length:r.u8()}, () => [named(SKILLS,r.u8()), r.uv()] as [string,number])
-  const gear = Array.from({length:GEAR}, () => r.uv())
+  const gear = Array.from({length:format === 3 ? GEAR+1 : GEAR}, () => r.uv())
   const floorCount = r.uv()
   if (floorCount > 1000) throw new ReplayError('The replay link is damaged')
   const floor = Array.from({length:floorCount}, () => [r.uv(), r.sv(), r.sv()] as [number,number,number])

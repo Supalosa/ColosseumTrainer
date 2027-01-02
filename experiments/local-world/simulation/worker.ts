@@ -7,6 +7,7 @@ import { NecklaceOfRupture } from '../../../../osrs-sdk/src/content/equipment/Ne
 import { VenatorBow } from '../../../../osrs-sdk/src/content/weapons/VenatorBow'
 import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
 import { Obligator } from './obligator'
+import { DinhsBulwark } from '../../../../osrs-sdk/src/content/weapons/DinhsBulwark'
 import type { Item } from '../../../../osrs-sdk/src/sdk/Item'
 import { parryClick } from './sol'
 import { Equipment } from '../../../../osrs-sdk/src/sdk/Equipment'
@@ -26,7 +27,7 @@ import { ScytheOfVitur } from '../../../../osrs-sdk/src/content/weapons/ScytheOf
 import { TwistedBow } from '../../../../osrs-sdk/src/content/weapons/TwistedBow'
 import { BladeOfSaeldor } from '../../../../osrs-sdk/src/content/weapons/BladeOfSaeldor'
 import { CACHE_ASSETS, SEMANTIC_POSE_MAP } from '../../../../osrs-sdk/src/assets/CacheAssets'
-import { takeHitsplats } from './client-effects'
+import { clientEffects, quiverAmmo, takeHitsplats } from './client-effects'
 import { takeAnimation, hitsplats, targetIndex } from './combat'
 import { container } from '../packets'
 
@@ -62,6 +63,7 @@ export function itemId(item:Item|null|undefined):number {
 // Appearance-only slots 6, 8 and 11 have no item container entry.
 const slots = ['helmet','cape','necklace','weapon','chest','offhand',null,
   'legs',null,'gloves','feet',null,'ring','ammo'] as const
+const QUIVER = 14 // The quiver's ammunition, which follows the container's slots.
 export const equipmentSlot = (name:string) => slots.findIndex(slot => slot === name)
 
 // Cache 2807 includes the Zeal effect from the recorded run.
@@ -123,7 +125,7 @@ export function desktopAction(player:Player, data:Action) {
     // A second click in the same tick may refer to an already swapped item.
     if (gear instanceof Equipment && itemId(gear) === data.item) gear.inventoryLeftClick(player)
   } else if (Number.isInteger(data.unequip)) {
-    const slot = slots[data.unequip]
+    const slot = data.unequip === QUIVER ? 'quiverAmmo' : slots[data.unequip]
     const gear = slot && player.equipment[slot]
     if (gear && itemId(gear) === data.item && !parryClick(gear.type)) gear.unequip(player)
   } else if (Number.isInteger(data.drop)) {
@@ -134,7 +136,11 @@ export function desktopAction(player:Player, data:Action) {
     const item = player.region.groundItemsAtLocation(x,y).find(item => itemId(item) === data.item)
     if (item) player.setSeekingItem(item)
   }
-  if (player.equipment.weapon !== weapon) player.useSpecialAttack = false
+  if (player.equipment.weapon !== weapon) {
+    player.useSpecialAttack = false
+    // Traced: the bulwark glows once as it is equipped.
+    if (player.equipment.weapon instanceof DinhsBulwark) clientEffects.playerGraphic(CACHE_ASSETS.spotAnims.dinhsBulwarkGlow.id,0,0,0)
+  }
 }
 
 const animation = CACHE_ASSETS.playerAnimations
@@ -155,8 +161,9 @@ function appearance(overhead:number, equipment:number[],player:Player) {
   const gear = equipment.slice(0,12).flatMap((item,i) =>
     item ? short(2048+item) : kit[i] === null ? [0] : short(256+kit[i]))
   const weapon = player.equipment.weapon
-  const pose = (index:number, fallback:number) => SEMANTIC_POSE_MAP[index as keyof typeof SEMANTIC_POSE_MAP]?.id ?? fallback
-  const sequences = weapon instanceof Obligator ? Obligator.poses : [pose(weapon?.idleAnimationId,animation.idle.id),823,
+  // A weapon gives a semantic pose or, for a pose of its own, the cache sequence.
+  const pose = (index:number|undefined, fallback:number) => SEMANTIC_POSE_MAP[index as keyof typeof SEMANTIC_POSE_MAP]?.id ?? index ?? fallback
+  const sequences = weapon instanceof Obligator ? Obligator.poses : [pose(weapon?.idleAnimationId,animation.idle.id),weapon?.turnAnimationId ?? 823,
     pose(weapon?.walkAnimationId,animation.walk.id),pose(weapon?.walkBackAnimationId,animation.walkBack.id),
     pose(weapon?.strafeLeftAnimationId,animation.strafeLeft.id),pose(weapon?.strafeRightAnimationId,animation.strafeRight.id),
     pose(weapon?.runAnimationId,animation.run.id)]
@@ -198,11 +205,13 @@ export const prayerComponent = (prayer:string) => prayers.find(([,name]) => name
 let previousOverhead:number|undefined
 let previousTarget = -1
 let previousEquipment:number[] = []
+let previousQuiver = 0
 /** Send appearance and target again on the next frame, as after login. */
 export function resetAppearance() {
   previousOverhead = undefined
   previousTarget = -1
   previousEquipment = []
+  previousQuiver = 0
 }
 export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=false):Uint8Array {
   let flags = 0
@@ -217,6 +226,10 @@ export function desktopTick(body:Uint8Array, player:Player, ate:boolean, reset=f
   body.set([flags >> 16, flags >> 24, flags, flags >> 8], 16)
   const overhead = [14,13,12,15,17,16].findIndex(bit => flags & 1 << bit)
   const equipment = slots.map(slot => slot ? itemId(player.equipment[slot]) : 0)
+  // The client reads the opening frame before it can take effects, so the next one sends this.
+  const quiver = itemId(player.equipment.quiverAmmo)
+  if ((previousOverhead !== undefined || reset) && (quiver !== previousQuiver || reset && quiver))
+    quiverAmmo(previousQuiver = quiver)
   // Two cardinal steps around a blocked corner have a one-tile diagonal
   // displacement. Run traversal makes the client route via the open tile.
   const movedTwo = !reset && player.visualPath.length === 2

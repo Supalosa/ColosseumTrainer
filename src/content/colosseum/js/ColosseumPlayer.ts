@@ -10,6 +10,10 @@ export class ColosseumPlayer extends Player {
     return (this.region as WavesRegion).invocations ?? [];
   }
 
+  override gameMessage(text: string) {
+    (this.region as WavesRegion).clientEffects.message(text);
+  }
+
   override damageTaken(projectile: Projectile) {
     super.damageTaken(projectile);
     this.invocations.forEach((invocation) => invocation.hitTaken(this, projectile));

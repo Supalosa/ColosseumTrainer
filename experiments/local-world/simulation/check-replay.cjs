@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const esbuild = require(require.resolve('esbuild',{paths:[path.resolve(__dirname,'../../../../osrs-sdk')]}))
 const nodeWorker = require('./node-worker.cjs')
 const {decode} = require('./worker-harness.cjs')
@@ -146,6 +147,32 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
   assert.equal(ended.replayWave().continued,false)
   ended.onmessage({data:{live:true}})
   assert.equal(ended.replayWave().continued,true)
+
+  // A filled quiver is a 40th item, in format 3. Every other link keeps the older format.
+  const format = text => zlib.inflateRawSync(Buffer.from(text,'base64url'))[0]
+  assert.deepEqual([format(link),retry.attempt.gear.length],[2,39])
+  const CROSSBOWS = 34681, BOLTS = 34696
+  world.send({wave:1,setup:true})
+  world.step()
+  const ids = Array(40).fill(0)
+  Object.assign(ids,{1:28951,3:CROSSBOWS,10:33595,11:20997,39:BOLTS})
+  world.send({loadout:ids})
+  world.step()
+  const shots = () => world.frames.map(decode).flatMap(({shots,sounds}) => shots.filter(({source,id}) => source === 0 && id === 4439)
+    .map(({delay,end}) => [delay,(end-46) % 5,sounds.filter(([id]) => id === 12648)]))
+  world.frames.length = 0
+  world.send(start(1))
+  fight(world)
+  assert(shots().length > 1)
+  for (const shot of shots()) assert.deepEqual(shot,[41,0,[[12648,0]]])
+  // Die and retry, so that the attempt itself begins with the quiver.
+  world.send(start(1))
+  fight(world)
+  const dual = await encodeReplay(world.replay())
+  assert.equal(format(dual),3)
+  assert.deepEqual((await decodeReplay(dual)).attempt.gear,ids)
+  assert.equal(await matches(dual),true)
+  await play(dual)
 
   // One action a tick late changes the fight, and the frame hash says so.
   const late = setup.events.findIndex(([,m]) => m.attack !== undefined)

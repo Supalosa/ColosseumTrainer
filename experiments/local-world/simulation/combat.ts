@@ -19,6 +19,8 @@ import {Manticore} from '../../../../osrs-sdk/src/content/mobs/Manticore'
 import type {Mob} from '../../../../osrs-sdk/src/sdk/Mob'
 import type {Unit} from '../../../../osrs-sdk/src/sdk/Unit'
 import type {Player} from '../../../../osrs-sdk/src/sdk/Player'
+import {CACHE_ASSETS} from '../../../../osrs-sdk/src/assets/CacheAssets'
+import {clientEffects} from './client-effects'
 
 // A client index identifies one particular spawn, even if the trainer adds
 // reinforcements at the front of the list or removes an NPC mid-wave.
@@ -36,12 +38,18 @@ export const unitIndex = (unit:Unit) => indices.get(unit) ?? 0
 const animations = new WeakMap<Unit,number>()
 
 const weaponSpots = new WeakMap<Unit,number>()
+const shieldBashes = new WeakSet<Unit>()
 export function watchAnimations(unit:Unit) {
   unit.setAnimationListener({
     async animationChanged(id) { animations.set(unit,id) },
     spotAnimChanged(spots) {
       const spot = spots.find(s=>s.channel==='weapon-attack')
-      if (spot) weaponSpots.set(unit,spot.id)
+      if (spot?.id === CACHE_ASSETS.spotAnims.dinhsBulwarkGlow.id) {
+        // Traced: Shield Bash puts its graphic in slot 1 and sends its sound to the area.
+        clientEffects.playerGraphic(spot.id,1,0,0)
+        clientEffects.areaSound(CACHE_ASSETS.sounds.dinhsBulwarkAttack.id,unit.location,5,0)
+        shieldBashes.add(unit)
+      } else if (spot) weaponSpots.set(unit,spot.id)
     },
     modelChanged() {}
   })
@@ -126,13 +134,14 @@ function npcAnimation(mob:Mob, id:number) {
 function shots(player:Player) {
   const records:number[] = []
   let scythePlayed = false
+  const shieldBash = shieldBashes.delete(player)
   // The game client owns the visual lifetime. Drain the SDK's newly
   // launched graphics once, leaving its hit resolution queues intact.
   for (const {projectile:p,startLocation} of player.region.projectileGraphics.splice(0)) {
     const v = p.options.visuals
     // Revision 243 sends one sound 2524 on the swing tick. The SDK
     // attaches it to all three damage rolls, even on the same target.
-    if (p.options.sound && !(scythePlayed && p.weapon instanceof ScytheOfVitur)) {
+    if (p.options.sound && !(scythePlayed && p.weapon instanceof ScytheOfVitur) && !(shieldBash && p.from === player)) {
       SoundCache.play(p.options.sound)
       if (p.weapon instanceof ScytheOfVitur) scythePlayed = true
     }

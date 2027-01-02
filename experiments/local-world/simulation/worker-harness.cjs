@@ -22,7 +22,7 @@ function decodeEffects(block) {
     const kind = block[cursor++]
     if (kind === 1) { const length = word(); effects.push(['message',block.toString('utf8',cursor,cursor += length)]) }
     else {
-      const [name,words] = {0:['varbit',2],2:['playerGraphic',4],3:['tileGraphic',5],4:['areaSound',5],5:['location',4],6:['varp',3],7:['entrance',1],8:['clearSolPools',0],9:['join',2],10:['solPool',3]}[kind]
+      const [name,words] = {0:['varbit',2],2:['playerGraphic',4],3:['tileGraphic',5],4:['areaSound',5],5:['location',4],6:['varp',3],7:['entrance',1],8:['clearSolPools',0],9:['join',2],10:['solPool',3],11:['quiverAmmo',1]}[kind]
       effects.push([name,...Array.from({length:words},word)])
     }
   }

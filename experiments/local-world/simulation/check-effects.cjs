@@ -21,6 +21,12 @@ const prayers = ({player:p}) => p[17]<<24 | p[16]<<16 | p[19]<<8 | p[18]
   const flick = step({quick:true})
   assert.equal(prayers(flick),0)
   assert.equal(flick.flags,0)
+  // A client's own selection, Protect from Melee and Rigour, replaces the default.
+  const chosen = {quick:true,prayers:1<<14 | 1<<24}, own = step(chosen)
+  assert.equal(prayers(own),chosen.prayers)
+  assert.equal(own.flags,2)
+  assert.deepEqual(own.sounds,[[2676,0],[2685,0]])
+  assert.equal(prayers(step(chosen)),0)
   const zeal = step({prayer:35})
   assert.equal(zeal.flags,4)
   assert.equal(prayers(zeal),0)

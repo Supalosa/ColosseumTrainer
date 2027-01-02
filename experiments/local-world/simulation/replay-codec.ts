@@ -107,6 +107,8 @@ const OPS:Op[] = [
   /*22*/ [m => only(m,'solPhase') && byte(m.solPhase) && (w => w.u8(m.solPhase)), r => ({solPhase:r.u8()})],
   /*23*/ flag('skipEntrance'),
   /*24: a Start with averaged damage*/ [m => m?.averaged === true && writeWave({...m,averaged:undefined}), r => ({...readWave(r),averaged:true})],
+  /*25: quick-prayers with the player's selection*/ [m => only(m,'quick','prayers') && m.quick === true && int(m.prayers) && (w => w.uv(m.prayers)),
+         r => ({quick:true, prayers:r.uv()})],
 ]
 
 // A Start's three switches, then which of its choices follow. Missing switches mean what the worker takes them for.

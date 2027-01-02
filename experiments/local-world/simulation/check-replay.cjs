@@ -217,7 +217,7 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
 
   // Every choice of a Start survives a link.
   const messages = [start(12,{entrance:true,withoutAttacks:['shield','phases'],invocations:{mantimayhem:2,frailty:3}}), start(68,{invocations:undefined,south:true,aggressive:false}),
-    {solPhase:3}, {skipEntrance:true}, {target:[2,-4]}, {target:[2,-4],invertRun:true}].map(m => [0,JSON.parse(JSON.stringify(m))])
+    {solPhase:3}, {quick:true}, {quick:true,prayers:1<<28|1}, {skipEntrance:true}, {target:[2,-4]}, {target:[2,-4],invertRun:true}].map(m => [0,JSON.parse(JSON.stringify(m))])
   assert.deepEqual((await decodeReplay(await encodeReplay({...setup, events:messages}))).events, messages)
 
   // Links carry only actions the format names, never arbitrary JSON.

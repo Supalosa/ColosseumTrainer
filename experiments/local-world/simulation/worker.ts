@@ -81,7 +81,7 @@ export function groundItems(player:Player):number[] {
 }
 
 type Action = {
-  spell?:number, quick?:boolean, special?:boolean, run?:boolean, prayer?:number,
+  spell?:number, quick?:boolean, prayers?:number, special?:boolean, run?:boolean, prayer?:number,
   eat?:number, equip?:number, unequip?:number, item?:number,
   drag?:number, to?:number, other?:number, drop?:number, take?:[number,number]
 }
@@ -91,12 +91,13 @@ export function desktopAction(player:Player, data:Action) {
   else if (data.quick === true && player.currentStats.prayer > 0) {
     const state = timers(player)
     state.quick = !state.quick
+    const chosen = prayers.filter((_,bit) => (data.prayers ?? QUICK_PRAYERS) >> bit & 1)
     for (const prayer of player.prayerController.prayers) {
       if (!state.quick) prayer.deactivate()
-      else if (prayer.name === 'Protect from Range' || prayer.name === 'Zeal') prayer.activate(player)
+      else if (chosen.some(([,name]) => name === prayer.name)) prayer.activate(player)
     }
-    if (state.quick) { sound(prayerSounds[22]); sound(prayerSounds[35]) }
-    else sound(2663)
+    if (!state.quick) sound(2663)
+    else for (const [child] of chosen) if (prayerSounds[child]) sound(prayerSounds[child])
   } else if (data.special === true && weapon?.hasSpecialAttack()) {
     player.useSpecialAttack = !player.useSpecialAttack
   } else if (data.run === true) {
@@ -199,6 +200,9 @@ const prayers = [
   [29,'Eagle Eye'], [32,'Mystic Might'], [33,'Rigour'], [34,'Chivalry'],
   [35,'Zeal'], [36,'Augury'], [37,'Preserve']
 ] as const
+
+// Quick-prayers when the client sends no selection: Protect from Range and Zeal.
+const QUICK_PRAYERS = 1 << 13 | 1 << 26
 
 export const prayerComponent = (prayer:string) => prayers.find(([,name]) => name === prayer)?.[0] ?? 0
 

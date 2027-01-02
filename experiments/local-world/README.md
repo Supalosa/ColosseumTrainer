@@ -18,7 +18,8 @@ A Start message (`{wave}`) can carry `preconstructed`, a
 those instead of the wave's lineup. An invalid one starts the selected wave.
 Without `reinforcements`, a countdown wave gets those of the wave whose
 opening lineup it matches, and others get none. An NPC with a `spawnTick` joins that
-many ticks after the first ones, and the wave is not cleared before it has. With
+many ticks after the first ones, unless the wave was cleared before. Without an NPC or the warband there from the start, the
+layout is invalid. With
 `randomReinforcements` those come in at the gate away from the player instead of on their own
 tiles. `manticoreFirst` (`r` or `m`) sets what manticores without an `attackPattern` throw first. A countdown
 wave has the Fremennik warband unless `fremenniks` is false.

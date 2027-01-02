@@ -81,6 +81,8 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
     if (spawnTick) read.spawnTick = spawnTick as number;
     result.push(read);
   }
+  // Someone has to open the wave. It would otherwise be over at once.
+  if (result.every((npc) => npc.spawnTick) && !(countdown && fremenniks)) return null;
   const wave: PreconstructedWave = { npcs: result, player: start, countdown };
   if (reinforcements !== undefined) wave.reinforcements = reinforcements as PreconstructedReinforcements;
   if (manticoreFirst) wave.manticoreFirst = manticoreFirst;

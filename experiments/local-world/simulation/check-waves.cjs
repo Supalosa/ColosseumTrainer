@@ -157,11 +157,11 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
   joins({countdown:false,reinforcements:'jaguar'},[66,[12810]])
 }
 
-// NPCs with a tick of their own join then, on their own tiles. The wave lasts until they have, even with nobody left.
+// NPCs with a tick of their own join then, on their own tiles.
 {
   const world = require('./worker-harness.cjs')('?desktop&waves')
   const start = npcs => world.send({wave:10,preconstructed:{player:{x:17,y:24},countdown:false,reinforcements:'none',npcs}})
-  start([{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:7},{type:'jaguar-warrior',x:38,y:13,attackPattern:null,spawnTick:3}])
+  start([{type:'serpent-shaman',x:24,y:20,attackPattern:null},{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:7},{type:'jaguar-warrior',x:38,y:13,attackPattern:null,spawnTick:3}])
   const arrivals = []
   let frame = world.step()
   for (let i=0; i<12; i++) {
@@ -169,14 +169,53 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
     assert.equal(frame.phase,2)
     for (const {id,x,y} of frame.mobs) if (!arrivals.some(([other]) => other === id)) arrivals.push([id,frame.ticks,x-1798,3132-y])
   }
-  assert.deepEqual(arrivals,[[12810,3,38,13],[12812,7,30,30]])
-  // A tick that is no count of ticks makes the layout invalid, which starts the selected wave.
-  for (const spawnTick of [-1,1.5,1001,'3']) {
+  assert.deepEqual(arrivals.slice(1),[[12810,3,38,13],[12812,7,30,30]])
+  // A tick that is no count of ticks makes the layout invalid, which starts the selected wave. So does nobody at the start.
+  for (const spawnTick of [-1,1.5,1001,'3',3]) {
     world.step({wave:1,setup:true})
     world.send({wave:1,preconstructed:{player:null,countdown:false,npcs:[{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick}]}})
     do frame = world.step(); while (!frame.mobs.length)
     assert(frame.mobs.some(({id}) => id === 12811),String(spawnTick))
   }
+}
+
+// Reinforcements come 66 ticks after the first NPCs, the 67th tick counting theirs. A wave whose last
+// NPC has left before then is cleared without them. One that is dead but still there does not count.
+for (const [name,roll,start] of [
+  ['ordinary',0.52,{wave:1}],
+  ['named',0.5,{wave:10,preconstructed:{player:null,countdown:true,fremenniks:false,reinforcements:'jaguar',
+    npcs:[{type:'serpent-shaman',x:24,y:20,attackPattern:null}]}}],
+  ['scheduled',0.5,{wave:10,preconstructed:{player:null,countdown:true,fremenniks:false,reinforcements:'none',randomReinforcements:true,
+    npcs:[{type:'serpent-shaman',x:24,y:20,attackPattern:null},{type:'jaguar-warrior',x:25,y:40,attackPattern:null,spawnTick:66}]}}],
+]) {
+  // Leave the last NPC one hit from death, then finish it from a given tick. Everything misses until the player attacks.
+  const finish = from => {
+    const world = require('./worker-harness.cjs')('?desktop&waves')
+    let target = null
+    world.math.random = () => target === null ? 0.999 : roll
+    world.send({prayer:21})
+    world.send(start)
+    let frame = world.step(), elapsed = 0, killed, left, arrived
+    while (!frame.mobs.length) frame = world.step()
+    const first = frame.mobs.map(m=>m.index)
+    while (elapsed<150) {
+      const alive = frame.mobs.filter(m=>first.includes(m.index) && m.hp>0)
+      const attack = alive.length && (alive.length>1 || alive[0].hp>44 || elapsed>=from) ? alive[0].index : null
+      if (attack !== null && attack !== target) world.send({attack})
+      else if (attack === null && target !== null && alive.length) world.send({target:[-7,0]})
+      target = attack
+      frame = world.step()
+      elapsed++
+      assert.notEqual(frame.phase,4)
+      const there = frame.mobs.filter(m=>first.includes(m.index))
+      if (!there.some(m=>m.hp>0)) killed ??= elapsed
+      if (!there.length) left ??= elapsed
+      if (frame.mobs.some(m=>m.id===12810)) arrived ??= elapsed
+      if (left === elapsed) assert.equal(frame.phase,arrived ? 2 : 3,`${name} ${left}`)
+    }
+    return [killed,left,arrived]
+  }
+  assert.deepEqual([56,57,58].map(finish),[[62,65,undefined],[63,66,66],[64,67,66]],name)
 }
 
 // Random reinforcements come in at the gate away from the player, in columns that differ between runs.
@@ -186,12 +225,13 @@ assert.deepEqual(Array.from({length:28},(_,i)=>inventory(initial,i)),[
     for (let run=0; run<12; run++) {
       const world = require('./worker-harness.cjs')('?desktop&waves&seed='+run)
       world.send({wave:10,preconstructed:{player,countdown:false,reinforcements:'none',randomReinforcements:true,npcs:[
-        {type:'serpent-shaman',x:30,y:30,attackPattern:null,spawnTick:2},{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:2}]}})
+        {type:'javelin-colossus',x:24,y:20,attackPattern:null},{type:'serpent-shaman',x:30,y:30,attackPattern:null,spawnTick:2},{type:'minotaur',x:30,y:30,attackPattern:null,spawnTick:2}]}})
       let frame = world.step()
-      while (!frame.mobs.length) frame = world.step()
+      while (frame.mobs.length < 2) frame = world.step()
       assert.equal(frame.ticks,2)
-      assert.deepEqual(frame.mobs.map(({id}) => id),[12812,12811])
-      seen.push(frame.mobs.map(({x,y}) => [x-1798,3132-y]))
+      const late = frame.mobs.slice(1)
+      assert.deepEqual(late.map(({id}) => id),[12812,12811])
+      seen.push(late.map(({x,y}) => [x-1798,3132-y]))
     }
     const tiles = seen.flat()
     assert(seen.every(([a,b]) => a[0] !== b[0]))

@@ -101,7 +101,7 @@ class DesktopWavesRegion extends WavesRegion {
     if (this.isWaveStartModalOpen()) return 'waiting'
     if (this.players.length === 0) return 'dead'
     // Let the SDK finish a simultaneous player and last-NPC death.
-    if (this.players[0].currentStats.hitpoint === 0 || this.mobs.length || this.newMobs.length || this.awaitingSpawns)
+    if (this.players[0].currentStats.hitpoint === 0 || this.mobs.length || this.newMobs.length)
       return 'active'
     return this.getWaveTick() === 0 ? 'countdown' : 'cleared'
   }

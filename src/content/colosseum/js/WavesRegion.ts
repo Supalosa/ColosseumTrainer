@@ -376,11 +376,6 @@ export class WavesRegion extends ColosseumRegion {
       : wave.reinforcements ?? (wave.countdown ? reinforcementsForWave(waveForPreconstructed(wave.npcs)) : "none");
   }
 
-  /** Whether the running wave still has NPCs to come at ticks it set for them. */
-  get awaitingSpawns() {
-    return this.wavePhase === "active" && this.scheduledNpcs.length > 0;
-  }
-
   /** The living NPC a preconstructed wave gave this key. */
   preconstructedMob(key: string): Mob | undefined {
     const mob = this.keyedMobs.get(key);

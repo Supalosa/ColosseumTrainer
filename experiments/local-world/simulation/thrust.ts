@@ -12,10 +12,10 @@ export function thrustMultiplier(x:number,y:number,dx:number,dy:number,
 
 // Thrust checks accuracy once. Only the highest damage roll becomes a hitsplat.
 // https://github.com/weirdgloop/osrs-dps-calc/blob/main/src/lib/PlayerVsNPCCalc.ts#L1560
-export function thrustDamage({stab, slash, crush}:{stab:number, slash:number, crush:number},
-    roll:()=>number) {
-  let damage = Math.max(1,roll(),roll())
-  if (stab > crush) damage = Math.max(damage,roll())
-  if (slash > crush) damage = Math.max(damage,roll())
+type Defence = {stab:number, slash:number, crush:number}
+export const thrustRolls = ({stab, slash, crush}:Defence) => 2 + Number(stab > crush) + Number(slash > crush)
+export function thrustDamage(defence:Defence, roll:()=>number) {
+  let damage = 1
+  for (let rolls=thrustRolls(defence); rolls>0; rolls--) damage = Math.max(damage,roll())
   return damage
 }

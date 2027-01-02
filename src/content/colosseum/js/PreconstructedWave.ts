@@ -20,6 +20,11 @@ export type PreconstructedWave = {
   manticoreFirst?: "r" | "m";
   /** NPCs with a spawnTick come in where a wave's reinforcements would, picked anew each time, not on their own tiles. */
   randomReinforcements?: boolean;
+  /**
+   * The tile of a countdown wave's Fremennik archer. With it nothing about the layout is
+   * rolled: the warband forms around it and reinforcements take the free gate columns from west to east.
+   */
+  warband?: { x: number; y: number };
 };
 
 export const PRECONSTRUCTED_REINFORCEMENTS = ["none", "jaguar", "shaman-jaguar", "minotaur", "minotaur-shaman"] as const;
@@ -60,7 +65,7 @@ const point = (value: unknown): value is { x: number; y: number } =>
 /** Check a wave that arrived as untrusted data, such as a worker message. */
 export function readPreconstructedWave(value: unknown): PreconstructedWave | null {
   if (typeof value !== "object" || value === null) return null;
-  const { npcs, player, countdown, reinforcements, manticoreFirst, randomReinforcements = false, fremenniks = true } = value as Record<string, unknown>;
+  const { npcs, player, countdown, reinforcements, manticoreFirst, randomReinforcements = false, fremenniks = true, warband } = value as Record<string, unknown>;
   if (!Array.isArray(npcs) || npcs.length === 0 || npcs.length > MAX_NPCS) return null;
   const start = point(player) ? { x: player.x, y: player.y } : null;
   if (player !== null && !start) return null;
@@ -69,6 +74,7 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
     return null;
   if (manticoreFirst !== undefined && manticoreFirst !== "r" && manticoreFirst !== "m") return null;
   if (typeof randomReinforcements !== "boolean" || typeof fremenniks !== "boolean") return null;
+  if (warband !== undefined && !point(warband)) return null;
   const result: PreconstructedNpc[] = [];
   for (const npc of npcs) {
     if (!point(npc)) return null;
@@ -88,5 +94,6 @@ export function readPreconstructedWave(value: unknown): PreconstructedWave | nul
   if (manticoreFirst) wave.manticoreFirst = manticoreFirst;
   if (randomReinforcements) wave.randomReinforcements = true;
   if (!fremenniks) wave.fremenniks = false;
+  if (warband !== undefined) wave.warband = { x: warband.x, y: warband.y };
   return wave;
 }

@@ -1,6 +1,6 @@
 import {randomSeed,reseed,seed as currentSeed} from './simulation/random' // first, to seed rolls made while modules load
 import {arceuus} from './simulation/arceuus'
-import {advanceTimers,configureDesktopPrayers} from './simulation/effects'
+import {advanceTimers,configureDesktopPrayers,timers} from './simulation/effects'
 import {sounds} from './headless'
 import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppearance} from "./simulation/worker"
 import {createWaveRegion} from "./simulation/waves"
@@ -20,6 +20,7 @@ import type {TutorialRunner} from "../../../osrs-sdk/src/sdk/Tutorial"
 import {AttackStylesController} from "../../../osrs-sdk/src/sdk/AttackStylesController"
 import {login,update} from "./packets"
 import {DelayedAction} from "../../../osrs-sdk/src/sdk/DelayedAction"
+import {Weapon} from "../../../osrs-sdk/src/sdk/gear/Weapon"
 import {Settings} from "../../../osrs-sdk/src/sdk/Settings"
 import {DeserializePlayerStats} from "../../../osrs-sdk/src/sdk/PlayerStats"
 import {World} from '../../../osrs-sdk/src/sdk/World'
@@ -124,6 +125,19 @@ function prepareWave(number:number, south=false, aggressive=true, carry?:Player)
   for (const item of items) waves.addGroundItem(player,item,item.groundLocation.x,item.groundLocation.y)
   reset = true
 }
+/** Swap the waiting player for a fresh one with the same gear, tile, run toggle and prayers. Regeneration,
+ * boosts, drains and cooldowns start over, so the time spent waiting changes nothing. */
+function renewPlayer(number:number, south:boolean, aggressive:boolean) {
+  const {location,running,prayerController} = player, {quick} = timers(player)
+  // A click since the last tick has yet to take effect.
+  const prayers = prayerController.prayers.filter(prayer => prayer.nextActiveState ?? prayer.isActive).map(({name}) => name)
+  prepareWave(number,south,aggressive)
+  player.setLocation(location)
+  player.moveTo(location.x,location.y)
+  player.running = running
+  for (const name of prayers) player.prayerController.findPrayerByName(name)?.activate(player)
+  timers(player).quick = quick
+}
 if (desktop && params.has('waves')) {
   // A restarted client needs a fresh login and matching first frame.
   // Never replay a partial combat tick against a new player or NPC table.
@@ -211,6 +225,7 @@ function beginTutorial(tutorial:Tutorial) {
     attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves!)})
   const wave = Math.min(waves!.getSelectedWave(),11) as WaveNumber // Wave 12 has its own arena.
   prepareWave(wave)
+  Weapon.averagedDamage = false
   // A lesson scripts its own player, whatever potions the setup has.
   lessonPotions(player)
   applySetup(player,tutorial.setup)
@@ -292,14 +307,20 @@ function handle(data:any) {
     // Preserve switches, potions and prayers set up in the waiting room.
     // A Start after a clear carries the cleared arena's player into the wave.
     // A tutorial's player and fixed rolls stay in the tutorial.
-    const carry = !data.setup && waves?.phase === 'cleared' && !runner ? player : undefined
+    // An averaged wave is a contest, so everyone starts it with a full setup and fresh timers.
+    const averaged = !data.setup && data.averaged === true
+    const carry = !data.setup && !averaged && waves?.phase === 'cleared' && !runner ? player : undefined
+    Weapon.averagedDamage = averaged
     if (runner) reseed(randomSeed())
-    if (!data.setup && waves?.phase === 'waiting')
+    if (!data.setup && waves?.phase === 'waiting') {
       attempt = copyAll({equipment:player.equipment,inventory:player.inventory,floor:floorItems(waves)})
-    else {
+      if (averaged) renewPlayer(data.wave,south,aggressive)
+    } else {
       prepareWave(data.wave,south,aggressive,carry)
       if (!carry) startAttempt(data)
     }
+    // What is still rolled, such as an NPC stepping off the player, follows one sequence for everyone.
+    if (averaged) reseed(0)
     // A preconstructed wave places its own NPCs and player tile. The client
     // already checked it; an invalid one starts the selected wave instead.
     const preconstructed = data.preconstructed === undefined ? null : readPreconstructedWave(data.preconstructed)

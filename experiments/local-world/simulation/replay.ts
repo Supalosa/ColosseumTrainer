@@ -4,7 +4,7 @@ import type {Attempt,Replay} from './replay-codec'
 // different frame from the same attempt and messages, including changes in the
 // trainer, the SDK or loadouts.ts. A replay from another version still plays if
 // every frame matches, so this only explains one that does not.
-export const SIM_VERSION = 12
+export const SIM_VERSION = 13
 
 // An attempt begins where the worker builds a fresh player from setup: at load,
 // at a restart to setup and at a retry. The worker then resets its carried state
@@ -12,6 +12,8 @@ export const SIM_VERSION = 12
 // reproduce every later frame. A recording holds one attempt, never earlier ones,
 // but a run that goes on after a clear is all one attempt.
 let attempt:Attempt|null = null, events:[number,unknown][] = []
+/** Whether live play went on from a replay in this attempt, so that its start was played before. */
+let continued = false
 let ticks = 0
 export function countTick() { ticks++ }
 
@@ -25,7 +27,7 @@ export function hashFrame(frame:Uint8Array) {
 }
 
 let waveStart = 0, previousPhase = ''
-let finished:{attempt:Attempt|null, events:[number,unknown][], count:number, start:number, ticks:number, check:number} | undefined
+let finished:{attempt:Attempt|null, continued:boolean, events:[number,unknown][], count:number, start:number, ticks:number, check:number} | undefined
 
 const startsWave = (data:any) => Number.isInteger(data?.wave) && !data.setup
 // Start only launches the clock, and the others only a tutorial, which cannot be shared.
@@ -41,6 +43,7 @@ export function recordMessage(data:any) {
 export function beginAttempt(next:Attempt|null, trigger:unknown) {
   const start = startsWave(trigger) ? events.at(-1) : undefined
   attempt = next
+  continued = false
   events = start ? [[0, start[1]]] : []
   ticks = waveStart = 0
   check = BASIS
@@ -49,16 +52,16 @@ export function beginAttempt(next:Attempt|null, trigger:unknown) {
 /** Called after each tick's frame, so the recording's hash covers the frame that ended the wave. */
 export function observePhase(phase = '') {
   if ((phase === 'cleared' || phase === 'dead') && (previousPhase === 'active' || previousPhase === 'countdown'))
-    finished = {attempt, events, count:events.length, start:waveStart, ticks, check}
+    finished = {attempt, continued, events, count:events.length, start:waveStart, ticks, check}
   previousPhase = phase
 }
 
-/** The latest finished wave and everything before it in its attempt. trainer is the client's to fill in. */
-export function exportReplay():Replay {
+/** The latest finished wave and everything before it in its attempt. trainer is the client's to fill in. An encoded replay leaves continued out. */
+export function exportReplay():Replay & {continued:boolean} {
   if (!finished) throw Error('Finish a wave before sharing it')
   if (!finished.attempt) throw Error('A replay cannot hold a tutorial, or an item in this setup')
-  const {attempt, events, count, start, ticks, check} = finished
-  return {trainer:0, sim:SIM_VERSION, attempt, ticks, check, view:[start, ticks], events:events.slice(0, count)}
+  const {attempt, continued, events, count, start, ticks, check} = finished
+  return {trainer:0, continued, sim:SIM_VERSION, attempt, ticks, check, view:[start, ticks], events:events.slice(0, count)}
 }
 
 /** What a worker gives to play replays. */
@@ -166,6 +169,9 @@ export function replayHandler(player:Player) {
         load(replay)
         while (at < replay.view[0]+shown) advance()
       }
+      continued = true
+      // A replay played to its end has already finished its fight.
+      if (finished) finished.continued = true
       player.output(player.post)
       player.live()
       port?.postMessage({live:true})

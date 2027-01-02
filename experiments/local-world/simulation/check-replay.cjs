@@ -82,7 +82,7 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
   world.send(start(1,{invocations:{solarflare:2}}))
   assert.equal(fight(world).phase, 4)
   const link = await encodeReplay(world.replay()), retry = await decodeReplay(link)
-  assert.deepEqual(retry, JSON.parse(JSON.stringify(world.replay())))
+  assert.deepEqual({...retry,continued:false}, JSON.parse(JSON.stringify(world.replay())))
   assert.deepEqual(retry.events[0], [0,start(1,{invocations:{solarflare:2}})])
   assert(retry.events.slice(1).every(([,m]) => m.attack !== undefined), 'only the attempt\'s own attacks follow')
   assert.equal(retry.view[0], 0)
@@ -130,11 +130,22 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
       assert(frames.at(-1).equals(shown[tick]),`live tick ${tick}`)
     }
     if (shared === setupLink) assert(shown.every((frame,i) => frame.equals(world.frames.at(i-ticks))))
+    // A client can tell this fight from one played from its Start, and the next fight is that again.
+    assert.equal(worker.replayWave().continued,true)
     worker.onmessage({data:{wave:1,setup:true}})
     clock.now += 600
     clock.wake()
     assert.equal(decode(frames.at(-1)).phase,0)
+    worker.onmessage({data:start(1)})
+    fight({step() { clock.now += 600; clock.wake(); return decode(frames.at(-1)) }, send:data => worker.onmessage({data})})
+    assert.equal(worker.replayWave().continued,false)
   }
+
+  // Also when it goes on from the last tick, where the fight has already ended.
+  const {worker:ended} = await play(link)
+  assert.equal(ended.replayWave().continued,false)
+  ended.onmessage({data:{live:true}})
+  assert.equal(ended.replayWave().continued,true)
 
   // One action a tick late changes the fight, and the frame hash says so.
   const late = setup.events.findIndex(([,m]) => m.attack !== undefined)
@@ -166,6 +177,16 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
   assert.equal(both.events.filter(([,m]) => m.wave).length, 2)
   assert.equal(both.events.find(([,m]) => m.wave === 2)[0], both.view[0])
   assert(await new Promise(resolve => replaying(data => resolve(data.matches)).onmessage({data:{check:both}})))
+
+  // Averaged damage plays again too, with a layout that leaves nothing to chance.
+  const arranged = {...layout, countdown:true, manticoreFirst:'r', warband:{x:25,y:24}}
+  const contest = live('?desktop&waves&setups&setupWave=1&seed=7')
+  for (let i = 0; i < 3; i++) contest.step()
+  contest.send(start(1,{averaged:true,preconstructed:arranged,invocations:{relentless:3}}))
+  assert.equal(fight(contest).phase, 4)
+  const again = swap(() => arranged)(await decodeReplay(await encodeReplay(swap(() => 'arranged')(contest.replay()))))
+  assert.deepEqual(again.events.find(([,m]) => m.wave)[1], start(1,{averaged:true,preconstructed:arranged,invocations:{relentless:3}}))
+  assert(await new Promise(resolve => replaying(data => resolve(data.matches)).onmessage({data:{check:again}})))
 
   // Every choice of a Start survives a link.
   const messages = [start(12,{entrance:true,withoutAttacks:['shield','phases'],invocations:{mantimayhem:2,frailty:3}}), start(68,{invocations:undefined,south:true,aggressive:false}),

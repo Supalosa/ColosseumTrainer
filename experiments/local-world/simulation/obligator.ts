@@ -4,7 +4,7 @@ import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
 import type { Unit } from '../../../../osrs-sdk/src/sdk/Unit'
 import { MeleeWeapon } from '../../../../osrs-sdk/src/sdk/weapons/MeleeWeapon'
 import { sound } from '../headless'
-import { thrustDamage, thrustMultiplier } from './thrust'
+import { thrustDamage, thrustMultiplier, thrustRolls } from './thrust'
 
 export class Obligator extends MeleeWeapon {
   // Revision 243 PLAYER_INFO_V2 sequences in appearance order, including turn.
@@ -40,6 +40,8 @@ export class Obligator extends MeleeWeapon {
   override _calculateHitDamage(from:Unit, to:Unit, bonuses:AttackBonuses) {
     return thrustDamage(to.bonuses.defence, () => super._calculateHitDamage(from,to,bonuses))
   }
+
+  protected override damageRolls(to:Unit) { return thrustRolls(to.bonuses.defence) }
 
   override attack(from:Unit, target:Unit, bonuses:AttackBonuses = {}) {
     const {x,y} = from.location

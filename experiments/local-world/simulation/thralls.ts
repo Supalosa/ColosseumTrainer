@@ -4,6 +4,7 @@ import { Mob } from '../../../../osrs-sdk/src/sdk/Mob'
 import { Pathing } from '../../../../osrs-sdk/src/sdk/Pathing'
 import type { Player } from '../../../../osrs-sdk/src/sdk/Player'
 import { Random } from '../../../../osrs-sdk/src/sdk/Random'
+import { Weapon } from '../../../../osrs-sdk/src/sdk/gear/Weapon'
 import { Projectile } from '../../../../osrs-sdk/src/sdk/weapons/Projectile'
 
 export type ThrallKind = 'ghost' | 'skeleton' | 'zombie'
@@ -100,7 +101,7 @@ export class Thrall extends Mob {
     }
     // Attribute retaliation to the summoner. Bypass weapon rolls, equipment
     // bonuses and XP, but resolve damage through the normal NPC hit queue.
-    target.addProjectile(new Projectile(null,Math.floor(Random.get()*4),this.owner,target,style,{
+    target.addProjectile(new Projectile(null,Weapon.averagedDamage ? target.wholeDamage(1.5) : Math.floor(Random.get()*4),this.owner,target,style,{
       setDelay:delay,visuals:{hidden:true}
     }))
   }

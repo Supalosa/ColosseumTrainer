@@ -105,11 +105,12 @@ const OPS:Op[] = [
           r => ({loadout:Array.from({length:r.u8()}, () => r.uv()), potions:Array.from({length:r.u8()}, () => r.uv())})],
   /*22*/ [m => only(m,'solPhase') && byte(m.solPhase) && (w => w.u8(m.solPhase)), r => ({solPhase:r.u8()})],
   /*23*/ flag('skipEntrance'),
+  /*24: a Start with averaged damage*/ [m => m?.averaged === true && writeWave({...m,averaged:undefined}), r => ({...readWave(r),averaged:true})],
 ]
 
 // A Start's three switches, then which of its choices follow. Missing switches mean what the worker takes them for.
 function writeWave(m:any) {
-  if (!only(m,'wave','south','aggressive','setup','preconstructed','invocations','southSpawns','entrance','withoutAttacks') || !byte(m.wave)) return false
+  if (!only(m,'wave','south','aggressive','setup','preconstructed','invocations','southSpawns','entrance','withoutAttacks','averaged') || m.averaged !== undefined || !byte(m.wave)) return false
   if (![m.south,m.aggressive,m.setup,m.entrance].every(v => v === undefined || typeof v === 'boolean')) return false
   const {preconstructed:layout, invocations, southSpawns:south, withoutAttacks:without} = m
   if (layout !== undefined && (typeof layout !== 'string' || !/^[ -~]+$/.test(layout) || layout.length > MAX_LAYOUT)) return false

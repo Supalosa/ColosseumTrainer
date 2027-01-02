@@ -597,11 +597,12 @@ export class WavesRegion extends ColosseumRegion {
     this.reinforcementsSpawned = true;
   }
 
-  /** Put reinforcements at the gate away from the player, in random columns. */
+  /** Put reinforcements at the gate away from the player, in random columns unless the layout is fixed. */
   private placeReinforcements(reinforcements: Mob[]) {
     const eligibilityPlayerLocation = this.spawnEligibilityPlayerLocation ?? this.players[0].location;
     const y = eligibilityPlayerLocation.y <= 26 ? NORTH_REINFORCEMENT_Y : SOUTH_REINFORCEMENT_Y;
-    const freeSpawns = shuffle(REINFORCEMENT_COLUMNS.map((x) => ({ x, y })))
+    const columns = REINFORCEMENT_COLUMNS.map((x) => ({ x, y }));
+    const freeSpawns = (this.preconstructedWave?.warband ? columns : shuffle(columns))
       .filter((spawn) => !isWithinTiles(spawn, eligibilityPlayerLocation, SPAWN_EXCLUSION_DISTANCE));
     // The Jaguar or Minotaur picks first and acts first. With no free column it
     // takes the first one, and a Shaman goes to the arena centre.
@@ -648,8 +649,8 @@ export class WavesRegion extends ColosseumRegion {
     const pool = this.fremennikWarbandPool;
     if (!pool) return;
 
-    const archerLocation = this.randomArcherSpawn();
-    pool.archer.setLocation(archerLocation);
+    const archerLocation = this.preconstructedWave?.warband ?? this.randomArcherSpawn();
+    pool.archer.setLocation({ ...archerLocation });
     pool.seer.setLocation({ x: archerLocation.x + 2, y: archerLocation.y });
     pool.berserker.setLocation({ x: archerLocation.x + 1, y: archerLocation.y - 1 });
 

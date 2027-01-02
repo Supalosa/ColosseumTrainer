@@ -7,6 +7,7 @@ import {
   Mob,
   RangedWeapon,
   UnitBonuses,
+  Weapon,
 } from "osrs-sdk";
 import type { Model } from "osrs-sdk";
 
@@ -140,7 +141,8 @@ export class JavelinColossus extends Mob {
       graphic(gfx.javelinColossusArtilleryExplosion.id, 0);
       reentry?.javelinLanded(tile);
       if (target.location.x === tile.x && target.location.y === tile.y && !target.isDying()) {
-        target.addProjectile(new Projectile(null, 3 + Math.floor(Random.get() * 43), this, target,
+        const damage = Weapon.averagedDamage ? target.wholeDamage(24) : 3 + Math.floor(Random.get() * 43);
+        target.addProjectile(new Projectile(null, damage, this, target,
           "typeless", { visuals: { hidden: true } }));
       }
     }, 6));

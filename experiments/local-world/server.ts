@@ -406,8 +406,8 @@ function aside(teleports:boolean) {
   return body
 }
 /** The world for a client that shows any other moment. */
-function keyFrame() {
-  joinEffects(previous,waves!.entities.filter((e):e is SolSandPool => e.constructor === SolSandPool))
+function keyFrame(tick = 0) {
+  joinEffects(previous,tick,waves!.entities.filter((e):e is SolSandPool => e.constructor === SolSandPool))
   return aside(true)
 }
 self.replayWave = () => {

@@ -44,11 +44,12 @@ function keep(block:number[]) {
 }
 /**
  * Begin the next frame's effects by telling a client to forget all it showed and where the player stands, as it may have
- * skipped the frames that led here. Then everything it must know. Pools have their age in ticks.
+ * skipped the frames that led here. Then everything it must know. Pools have their age in ticks. tick is the moment
+ * of a replay this shows, or 0.
  */
-export function joinEffects(at:{x:number,y:number},pools:{location:{x:number,y:number},age:number}[] = []) {
+export function joinEffects(at:{x:number,y:number},tick:number,pools:{location:{x:number,y:number},age:number}[] = []) {
   data.push(9)
-  words(...tile(at))
+  words(...tile(at),tick>>>16,tick)
   data.push(...[...lasting.values()].flat())
   for (const {location,age} of pools) { data.push(10); words(...tile(location),age) }
 }

@@ -72,8 +72,8 @@ export type Player = {
   post(frame:Uint8Array):void
   /** A login and the first frame after it, for a client that saw none of the attempt. */
   open():Uint8Array[]
-  /** The world as it stands, for a client that shows any other moment. Changes nothing that follows. */
-  keyFrame():Uint8Array
+  /** The world as it stands, for a client that shows any other moment, and the tick of the replay it is. Changes nothing that follows. */
+  keyFrame(tick:number):Uint8Array
   /** Go on as live play from here. */
   live():void
 }
@@ -143,9 +143,9 @@ export function replayHandler(player:Player) {
         while (at < replay.view[0]) advance()
         opening = player.open()
         frames = []
-        keys = [player.keyFrame()]
+        keys = [player.keyFrame(0)]
         player.output(frame => frames.push(frame))
-        while (at < replay.view[1]) { advance(); keys.push(player.keyFrame()) }
+        while (at < replay.view[1]) { advance(); keys.push(player.keyFrame(keys.length)) }
         player.output(() => {})
       })
       port?.postMessage(result)

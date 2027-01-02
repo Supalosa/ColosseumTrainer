@@ -1,6 +1,6 @@
-// Replay link format 2: deflate-raw of the body below, as base64url.
+// Replay link format 3: deflate-raw of the body below, as base64url.
 //
-//   u8 format (2)            u8 trainer, numbered by the client
+//   u8 format (3)            u8 trainer, numbered by the client
 //   u32 SIM_VERSION, which only explains a replay that no longer matches
 //   the attempt: u32 seed, varint wave, the last tile sent (2 signed varints),
 //     session XP (u8 count, then skill and tenths), 39 gear IDs (11 worn, 28 carried),
@@ -8,21 +8,33 @@
 //     and the trainer's own numbers (u8 count, then signed varints)
 //   varint ticks             u32 frame hash from the attempt's start through those ticks
 //   varint view start        varint view end     (the ticks a viewer is shown)
+//   the camera: u8 looks a tick, 0 for none, then that many for each tick a viewer is shown, as
+//     varint count of looks the same as the last, then the next one's change from it: signed varint
+//     turn, varint zigzag tilt<<1 | whether a signed varint zoom follows
 //   actions: u8 opcode<<3 | tick delta (7 = a varint of delta-7 follows), then its fields
 //
 // Every message that can change the fight is stored exactly. One no opcode
 // matches cannot be shared, so links never carry arbitrary JSON.
 // A layout is text here. The client turns it into the worker's preconstructed
 // wave and back, so links to layouts and to fights can share one encoding.
-export const FORMAT = 2
+// Format 2 had no camera, and still decodes.
+export const FORMAT = 3
 const MAX_TICKS = 100_000, MAX_ACTIONS = 100_000, MAX_BYTES = 1 << 20, MAX_LAYOUT = 400
 
 /** Where an attempt begins: what the worker builds from setup, then resets and reseeds. state is the trainer's own. */
 export type Attempt = {
   seed:number, wave:number, tile:[number,number], xp:[string,number][], gear:number[], floor:[number,number,number][], potions:number, state:number[]
 }
+/** How the player saw the fight, which the worker neither knows nor checks. A client adds it to what exportReplay returns. */
+export type Camera = {
+  /** How many looks each tick has, evenly spaced from its start. */
+  rate:number
+  /** Turn (TURN to a full one), tilt in the same units, and zoom in the client's own. rate for each tick from the viewer's start through its end. */
+  looks:[number,number,number][]
+}
+export const TURN = 2048
 export type Replay = {
-  trainer:number, sim:number, attempt:Attempt, ticks:number, check:number, view:[number,number], events:[number,any][]
+  trainer:number, sim:number, attempt:Attempt, ticks:number, check:number, view:[number,number], events:[number,any][], camera?:Camera
 }
 const GEAR = 39
 export class ReplayError extends Error {}
@@ -148,6 +160,47 @@ function readWave(r:Reader) {
   return m
 }
 
+const MAX_RATE = 10
+const looksIn = ([start,end]:[number,number], rate:number) => (end-start+1)*rate
+function writeCamera(w:Writer, {camera,view}:Replay) {
+  w.u8(camera?.rate ?? 0)
+  if (!camera) return
+  const {rate,looks} = camera
+  if (!int(rate) || rate < 1 || rate > MAX_RATE || looks.length !== looksIn(view,rate) || !looks.every(look => look.length === 3 && look.every(int) && look[0] < TURN))
+    throw new ReplayError('This camera cannot be stored in a replay link')
+  let last = [0,0,0], same = 0
+  for (const look of looks) {
+    const [turn,tilt,zoom] = look.map((v,i) => v-last[i])
+    if (!turn && !tilt && !zoom) { same++; continue }
+    w.uv(same)
+    same = 0
+    last = look
+    // The short way round.
+    w.sv((turn+TURN*1.5) % TURN - TURN/2)
+    w.uv((tilt < 0 ? -2*tilt-1 : 2*tilt)*2 + Number(zoom !== 0))
+    if (zoom) w.sv(zoom)
+  }
+  if (same) w.uv(same)
+}
+function readCamera(r:Reader, view:[number,number]):Camera|undefined {
+  const rate = r.u8()
+  if (!rate) return
+  if (rate > MAX_RATE) throw new ReplayError('The replay link is damaged')
+  const looks:Camera['looks'] = [], count = looksIn(view,rate)
+  let last:Camera['looks'][number] = [0,0,0]
+  while (looks.length < count) {
+    const same = r.uv()
+    if (same > count-looks.length) throw new ReplayError('The replay link is damaged')
+    for (let i = 0; i < same; i++) looks.push(last)
+    if (looks.length === count) break
+    const turn = ((last[0]+r.sv()) % TURN + TURN) % TURN, v = r.uv(), tilt = Math.floor(v/2)
+    last = [turn, last[1] + (tilt & 1 ? -(tilt+1)/2 : tilt/2), last[2] + (v & 1 ? r.sv() : 0)]
+    if (!last.every(int)) throw new ReplayError('The replay link is damaged')
+    looks.push(last)
+  }
+  return {rate,looks}
+}
+
 export function encodeBody(replay:Replay):Uint8Array {
   const w = new Writer(), a = replay.attempt
   w.u8(FORMAT); w.u8(replay.trainer); w.u32(replay.sim)
@@ -162,6 +215,7 @@ export function encodeBody(replay:Replay):Uint8Array {
   w.uv(a.potions); w.u8(a.state.length)
   for (const v of a.state) w.sv(v)
   w.uv(replay.ticks); w.u32(replay.check); w.uv(replay.view[0]); w.uv(replay.view[1])
+  writeCamera(w,replay)
   let last = 0
   for (const [tick,message] of replay.events) {
     let write: ((w:Writer) => void) | false = false, op = 0
@@ -179,7 +233,7 @@ export function encodeBody(replay:Replay):Uint8Array {
 export function decodeBody(buf:Uint8Array):Replay {
   const r = new Reader(buf)
   const format = r.u8()
-  if (format !== FORMAT) throw new ReplayError(format > FORMAT ? 'This replay needs a newer trainer version' : 'This replay link is damaged')
+  if (format !== 2 && format !== FORMAT) throw new ReplayError(format > FORMAT ? 'This replay needs a newer trainer version' : 'This replay link is damaged')
   const trainer = r.u8(), sim = r.u32(), seed = r.u32(), wave = r.uv()
   const tile:[number,number] = [r.sv(), r.sv()]
   const xp = Array.from({length:r.u8()}, () => [named(SKILLS,r.u8()), r.uv()] as [string,number])
@@ -191,6 +245,7 @@ export function decodeBody(buf:Uint8Array):Replay {
   const attempt:Attempt = {seed, wave, tile, xp, gear, floor, potions, state}
   const ticks = r.uv(), check = r.u32(), view:[number,number] = [r.uv(), r.uv()]
   if (wave < 1 || wave > 255 || ticks > MAX_TICKS || view[0] > view[1] || view[1] > ticks) throw new ReplayError('The replay link is damaged')
+  const camera = format === 2 ? undefined : readCamera(r,view)
   const events:[number,any][] = []
   let t = 0
   while (!r.done) {
@@ -200,7 +255,7 @@ export function decodeBody(buf:Uint8Array):Replay {
     if (t > ticks) throw new ReplayError('The replay link is damaged')
     events.push([t, op[1](r)])
   }
-  return {trainer, sim, attempt, ticks, check, view, events}
+  return {trainer, sim, attempt, ticks, check, view, events, ...camera && {camera}}
 }
 
 const b64 = (bytes:Uint8Array) => {

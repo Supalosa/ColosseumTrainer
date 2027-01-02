@@ -10,7 +10,7 @@ const {decode} = require('./worker-harness.cjs')
 const {code} = esbuild.transformSync(fs.readFileSync(path.join(__dirname,'replay-codec.ts'),'utf8'),{loader:'ts',format:'cjs'})
 const codec = {exports:{}}
 new Function('module','exports',code)(codec,codec.exports)
-const {decodeReplay,encodeReplay} = codec.exports
+const {decodeBody,decodeReplay,encodeBody,encodeReplay} = codec.exports
 
 function live(search) {
   let now = 0, tick, frame
@@ -171,6 +171,20 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
   const messages = [start(12,{entrance:true,withoutAttacks:['shield','phases'],invocations:{mantimayhem:2,frailty:3}}), start(68,{invocations:undefined,south:true,aggressive:false}),
     {solPhase:3}, {skipEntrance:true}, {target:[2,-4]}, {target:[2,-4],invertRun:true}].map(m => [0,JSON.parse(JSON.stringify(m))])
   assert.deepEqual((await decodeReplay(await encodeReplay({...setup, events:messages}))).events, messages)
+
+  // A client may add how the player saw it, which plays no part in the check. Turning north passes from 2047 to 0.
+  const ticks = setup.view[1]-setup.view[0]+1, looks = Array.from({length:ticks*3},(_,i) => [[2040,350,265],[2040,350,265],[3,128,265],[1500,383,800]][i>>1 & 3])
+  const seen = {...setup, camera:{rate:3,looks}}, filmed = await encodeReplay(seen)
+  assert.deepEqual(await decodeReplay(filmed), seen)
+  assert.equal(await matches(filmed), true)
+  assert.equal((await play(filmed)).frames.length, 3+ticks-1)
+  for (const bad of [looks.slice(1),looks.with(0,[2048,350,265]),looks.with(0,[0,-1,265])])
+    await assert.rejects(encodeReplay({...setup, camera:{rate:3,looks:bad}}), /camera/)
+  // Links from before cameras still play. Format 2 was the same without the byte that says there is none.
+  const old = encodeBody(setup), none = encodeBody({...setup, events:[]}).length-1
+  const before = Uint8Array.from([2,...old.slice(1,none),...old.slice(none+1)])
+  assert.equal(old[none], 0)
+  assert.deepEqual(decodeBody(before), setup)
 
   // Links carry only actions the format names, never arbitrary JSON.
   for (const message of [{note:'hi'}, start(1,{invocations:{unknown:1}}), start(1,{tutorial:'x'})])

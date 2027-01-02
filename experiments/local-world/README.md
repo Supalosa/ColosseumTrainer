@@ -56,7 +56,8 @@ finished wave as `{replay: Replay}`, or `{error}`. `{keyFrame: true}` returns th
 after the next tick, in a frame for a client that shows any other moment, and pauses the
 clock there, so the client can show another worker's world and come back. `start` returns a count of the
 messages handled, after each one. `simulation/replay-codec.ts` turns a `Replay` into link text and back. The client
-names the trainer and turns each layout in it into text first. A worker opened
+names the trainer and turns each layout in it into text first. It may add a `camera`, how the player saw the fight,
+which a link keeps but the worker ignores. A worker opened
 with `&replay` plays one: see `replayHandler` in `simulation/replay.ts`. Bump `SIM_VERSION` in `simulation/replay.ts` when
 the simulation changes.
 

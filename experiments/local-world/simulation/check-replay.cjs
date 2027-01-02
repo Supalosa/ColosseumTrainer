@@ -20,7 +20,7 @@ function live(search) {
     setTimeout(fn,ms) { tick = () => { now += ms; fn() } },
     postMessage(data) { frames.push(frame = Buffer.from(data)) }
   })
-  const send = data => worker.onmessage({data})
+  const send = (data,ports) => worker.onmessage({data,ports})
   send('start')
   return {frames, send, step() { tick(); return decode(frame) }, replay() { return worker.replayWave() }}
 }
@@ -149,6 +149,14 @@ const start = (wave,more) => ({wave,south:false,aggressive:true,setup:false,invo
   run.send({prayer:21})
   run.send(start(1,{aggressive:false,preconstructed:layout}))
   assert.equal(fight(run).phase, 3)
+  // A client can show another world between the two and come back to this one, which waits and plays on as if it had not.
+  let key
+  run.send({keyFrame:true},[{postMessage:data => { key = decode(Buffer.from(data)) }}])
+  const last = run.step(), count = run.frames.length, shownWorld = ({phase,hp,items,xp,levels}) => ({phase,hp,items,xp,levels})
+  assert.deepEqual(shownWorld(key),shownWorld(last))
+  run.step()
+  assert.equal(run.frames.length,count)
+  run.send({paused:false})
   run.send(start(2))
   fight(run)
   // A layout goes into a link as text of the client's choosing.

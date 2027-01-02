@@ -52,7 +52,9 @@ item, and `{withdraw: id, count}`, `{deposit: slot, item, count}` and
 `{paused: true}` stops the clock until `false`. These messages answer on
 a port sent with them: `{listTutorials: true}` returns the lessons, then
 `{completed: id}` for each one passed. `{replayExport: true}` returns the last
-finished wave as `{replay: Replay}`, or `{error}`. `start` returns a count of the
+finished wave as `{replay: Replay}`, or `{error}`. `{keyFrame: true}` returns the world
+after the next tick, in a frame for a client that shows any other moment, and pauses the
+clock there, so the client can show another worker's world and come back. `start` returns a count of the
 messages handled, after each one. `simulation/replay-codec.ts` turns a `Replay` into link text and back. The client
 names the trainer and turns each layout in it into text first. A worker opened
 with `&replay` plays one: see `replayHandler` in `simulation/replay.ts`. Bump `SIM_VERSION` in `simulation/replay.ts` when

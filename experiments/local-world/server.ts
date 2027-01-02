@@ -6,7 +6,7 @@ import {desktopTick,desktopAction,desktopLoadout,groundItems,itemId,resetAppeara
 import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
 import {readInvocations} from "../../src/content/colosseum/js/invocations"
-import {clientEffects,effectsBlock,joinEffects,keepLasting} from "./simulation/client-effects"
+import {clearLasting,clearLocations,clientEffects,effectsBlock,joinEffects} from "./simulation/client-effects"
 import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
 import {catalog,createItem,editSetup,editsSetup,lessonPotions,potionBits,restoreSetup,setPotions,slots,topUp,usesSetup} from "./simulation/loadouts"
@@ -90,6 +90,7 @@ let tutorialPause = true
 function prepareWave(number:number, south=false, aggressive=true, carry?:Player) {
   prepared = {wave:number,south,aggressive}
   sounds.length = 0
+  clearLocations()
   const previous = waves
   runner = undefined
   waves = createWaveRegion(number,south,aggressive)
@@ -230,11 +231,17 @@ let started = false
 // Lets a client compare the messages it sent with those handled here.
 let receipts:MessagePort | undefined
 let handled = 0
+// Where the next tick's key frame goes. The clock pauses there.
+let leaving:MessagePort | undefined
 const receive = ({data,ports}:MessageEvent)=>{
   // Every message without a port is a game frame, so answers that are
   // not frames go to the port that came with the request.
   if (data?.replayExport === true) {
     try { ports?.[0]?.postMessage({replay:self.replayWave()}) } catch (error) { ports?.[0]?.postMessage({error:(error as Error).message}) }
+    return
+  }
+  if (data?.keyFrame === true) {
+    leaving = ports?.[0]
     return
   }
   if (data?.listTutorials === true) {
@@ -362,6 +369,11 @@ function tick() {
     library?.postMessage({completed:playing})
     playing = null
   }
+  if (leaving) {
+    leaving.postMessage(keyFrame())
+    leaving = undefined
+    paused = true
+  }
 }
 /** The world as it stands. */
 function frame(ate=false,held=false) {
@@ -393,6 +405,11 @@ function aside(teleports:boolean) {
   previous = from
   return body
 }
+/** The world for a client that shows any other moment. */
+function keyFrame() {
+  joinEffects(previous,waves!.entities.filter((e):e is SolSandPool => e.constructor === SolSandPool))
+  return aside(true)
+}
 self.replayWave = () => {
   if (resume) throw Error('This session was restored after a reload, so its waves cannot be shared')
   return exportReplay()
@@ -400,14 +417,11 @@ self.replayWave = () => {
 if (params.has('replay')) {
   output = () => {}
   self.onmessage = replayHandler({handle,tick,post,
-    apply(a) { keepLasting(); applyAttempt(a) },
+    apply(a) { clearLasting(); applyAttempt(a) },
     output(to) { output = to },
     // The client reads the opening frame before it can take any change to the world.
     open:() => [login(previous.x,previous.y),aside(false)],
-    keyFrame() {
-      joinEffects(previous,waves!.entities.filter((e):e is SolSandPool => e.constructor === SolSandPool))
-      return aside(true)
-    },
+    keyFrame,
     live() { self.onmessage = receive; if (!started) startClock(); started = true }})
 }
 tick()

@@ -27,16 +27,18 @@ export const clientEffects:ClientEffects = {
 
 // The records above that change the world for good, so that a viewer can join at any frame. The last one of each counts.
 const LASTING = {0:5,5:9,6:7} as Record<number,number>
-let lasting:Map<string,number[]>|undefined
-/** Keep them from here on. */
-export function keepLasting() { lasting = new Map() }
+const lasting = new Map<string,number[]>()
+/** Forget them, for a world built anew. */
+export function clearLasting() { lasting.clear() }
+/** Forget the locations, which a client clears itself before each wave. */
+export function clearLocations() { for (const key of [...lasting.keys()]) if (key.startsWith('5,')) lasting.delete(key) }
 function keep(block:number[]) {
   for (let i=0; i<block.length;) {
     const kind = block[i]
     const length = kind === 1 ? 3+(block[i+1]<<8 | block[i+2]) : LASTING[kind] ?? {2:9,3:11,4:11,7:3,8:1}[kind]!
     const record = block.slice(i,i+length)
     // A varbit or varp is known by its ID, and a location by its tile.
-    if (kind in LASTING) lasting!.set([kind,...kind === 5 ? record.slice(3,7) : record.slice(1,3)].join(),record)
+    if (kind in LASTING) lasting.set([kind,...kind === 5 ? record.slice(3,7) : record.slice(1,3)].join(),record)
     i += length
   }
 }
@@ -47,7 +49,7 @@ function keep(block:number[]) {
 export function joinEffects(at:{x:number,y:number},pools:{location:{x:number,y:number},age:number}[] = []) {
   data.push(9)
   words(...tile(at))
-  data.push(...[...lasting!.values()].flat())
+  data.push(...[...lasting.values()].flat())
   for (const {location,age} of pools) { data.push(10); words(...tile(location),age) }
 }
 
@@ -57,6 +59,6 @@ export const takeHitsplats = () => splats.splice(0)
 export function effectsBlock() {
   if (!data.length) return []
   const block = data.splice(0)
-  if (lasting && block[0] !== 9) keep(block)
+  if (block[0] !== 9) keep(block)
   return [...block,block.length>>>8,block.length & 255]
 }

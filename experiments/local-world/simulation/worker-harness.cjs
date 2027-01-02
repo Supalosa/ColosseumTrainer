@@ -59,9 +59,11 @@ function decode(frame) {
     const offset = start + 32*i
     const [index,id,x,y,animation,hp,maxHp,a,b,c,d,healed,facing,...orbs] =
       Array.from({length:16},(_,j) => frame.readInt16BE(offset+2*j))
-    const hits = [a,b,c,d].filter(hit=>hit>=0)
+    // 0x4000 marks a maximum hit.
+    const landed = [a,b,c,d].filter(hit=>hit>=0)
+    const hits = landed.map(hit=>hit & 0x3fff), maxHits = landed.map(hit=>hit >= 0x4000)
     const damage = hits.length ? hits.reduce((sum,n)=>sum+n) : -1
-    return {index,id,x,y,animation,hp,maxHp,damage,hits,healed,facing,orbs}
+    return {index,id,x,y,animation,hp,maxHp,damage,hits,maxHits,healed,facing,orbs}
   })
   const itemCount = frame.readUInt16BE(start-2)
   const itemStart = start - 2 - 6*itemCount

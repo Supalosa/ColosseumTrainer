@@ -2,7 +2,8 @@ import type {Attempt,Replay} from './replay-codec'
 
 // The worker's behaviour version. Bump it whenever the worker could compute a
 // different frame from the same attempt and messages, including changes in the
-// trainer, the SDK or loadouts.ts. A replay from another version still plays if
+// trainer, the SDK or loadouts.ts. Marks on maximum hits do not count, because
+// frames are hashed without them. A replay from another version still plays if
 // every frame matches, so this only explains one that does not.
 export const SIM_VERSION = 14
 

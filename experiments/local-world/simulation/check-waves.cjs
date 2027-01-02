@@ -289,6 +289,7 @@ for (const [first,roll,orb] of [['r',0.999,2683],['m',0,2681],[undefined,0.999,2
   // Zeal with 118 Strength and +106 gear strength gives a one-tile max
   // of 43. The guaranteed max hit and the normal 0.4 roll land together.
   assert.deepEqual(frames[3].mobs.map(m=>m.hits),[[],[43],[17],[]])
+  assert.deepEqual(frames[3].mobs.map(m=>m.maxHits),[[],[true],[false],[]])
   assert.equal(frames[2].xp.strength-start.xp.strength,damage*4*1.125)
   assert.equal(frames[2].xp.hitpoint-start.xp.hitpoint,90)
 }

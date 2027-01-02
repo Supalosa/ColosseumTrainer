@@ -7,7 +7,7 @@ import {createWaveRegion} from "./simulation/waves"
 import {readPreconstructedWave} from "../../src/content/colosseum/js/PreconstructedWave"
 import {readInvocations} from "../../src/content/colosseum/js/invocations"
 import {clearLasting,clearLocations,clientEffects,effectsBlock,joinEffects} from "./simulation/client-effects"
-import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld} from "./simulation/combat"
+import {watchAnimations,withNpcs,attack,experience,resetIndices,holdWorld,unmarked} from "./simulation/combat"
 import {applySetup,findTutorial,startTutorial,tabs,tutorialBlock} from "./simulation/tutorial"
 import {catalog,createItem,editSetup,editsSetup,gearIds,gearItems,lessonPotions,potionBits,restoreSetup,setPotions,topUp,usesSetup} from "./simulation/loadouts"
 import {beginAttempt,countTick,exportReplay,hashFrame,observePhase,recordMessage,replayHandler} from "./simulation/replay"
@@ -352,7 +352,7 @@ let sentPoison = 0
 const post = (body:Uint8Array) => self.postMessage(body,[body.buffer])
 let output = post
 const send = (body:Uint8Array) => {
-  hashFrame(body)
+  hashFrame(unmarked(body))
   output(body)
 }
 if (!resume && !params.has('replay')) send(login(previous.x,previous.y))

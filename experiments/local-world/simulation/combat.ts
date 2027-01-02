@@ -84,6 +84,16 @@ function landed(unit:Unit) {
     !(p.options.cancelOnDeath && p.from?.isDying()))
 }
 export const hits = (unit:Unit) => landed(unit).map(p=>p.damage)
+
+// Marks an NPC's hit as the most the player's attack could deal. Damage never reaches it, and 65535 stays no hit.
+const MAX_HIT = 0x4000
+let marked:number[] = []
+/** The last frame without its maximum hits marked, as frames were before the mark. Replays hash this, so older ones still match. */
+export function unmarked(frame:Uint8Array) {
+  const plain = frame.slice()
+  for (const offset of marked) plain[offset] &= ~(MAX_HIT >> 8)
+  return plain
+}
 /** The type and value of each hitsplat: venom, damage or a block. */
 export const hitsplats = (unit:Unit) =>
   landed(unit).map(p => [p.attackStyle === 'venom' ? 65 : p.damage ? 16 : 12,p.damage])
@@ -299,6 +309,7 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
   manticoreSounds(mobs)
   const trailer = effects(player,weaponSpots.get(player) ?? -1)
   weaponSpots.delete(player)
+  marked = []
   const out = new Uint8Array(frame.length + trailer.length*2 + skills.length*4 + 7 + projectiles.length*2 + 1 + ground.length*2 + 2 + 32*count + sol.length + tutorial.length + effectsData.length + 3)
   out.set(frame)
   const data = new DataView(out.buffer)
@@ -339,18 +350,24 @@ export function withNpcs(frame:Uint8Array, player:Player, mobs:Mob[], wave:numbe
     const id = (mob.constructor as typeof Mob & {NPC_ID:number}).NPC_ID
     if (!Number.isInteger(id)) throw Error('Missing Colosseum NPC definition')
     const facing = mob instanceof FremennikWarbander ? mob.facingTarget : mob.aggro
-    const damage = hits(mob)
+    const damage = landed(mob)
     const orbs = ['first-orb','second-orb','third-orb'].map(channel =>
       mob.spotAnims.find(spot=>spot.channel===channel)?.id ?? -1)
     // Trainer and client both anchor large NPCs at the south-west tile.
     for (const value of [index,id,1798+mob.location.x,3132-mob.location.y,npcAnimation(mob,id),
-      mob.currentStats.hitpoint,mob.stats.hitpoint,...Array.from({length:4},(_,i)=>damage[i] ?? -1),
+      mob.currentStats.hitpoint,mob.stats.hitpoint,...Array.from({length:4},(_,i)=>damage[i]?.damage ?? -1),
       held ? 0 : mob.healed,
       // 0 faces nothing, 1 the player, and anything higher the NPC with that index plus one.
       mob instanceof HealingTotem && !mob.isDying() ? (indices.get(mob.enemy) ?? -1)+1
         : Number(facing === player && !mob.isDying() && !player.isDying()),...orbs]) {
       data.setUint16(offset,value)
       offset += 2
+    }
+    for (const [i,hit] of damage.slice(0,4).entries()) {
+      if (hit.from !== player || !hit.isMaxHit) continue
+      const at = offset-18+2*i
+      data.setUint16(at,hit.damage | MAX_HIT)
+      marked.push(at)
     }
   }
   // Native NPCs provide interpolation and the cache's model scale. Keep
